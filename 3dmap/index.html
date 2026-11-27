@@ -1,0 +1,1216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('3dmap-gallery-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <link rel="icon" href="data:,">
+  <title>3dmap — 3D 地图模板画廊（16 套零 Key 交互示例）</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg-light: #f4f6fa;
+      --bg-dark: #070d19;
+      --surface-light: #ffffff;
+      --surface-dark: #0f192d;
+      --surface-2-light: #eef2f8;
+      --surface-2-dark: #16233d;
+      --border-light: rgba(15, 23, 42, 0.10);
+      --border-dark: rgba(148, 163, 184, 0.16);
+      --border-strong-light: rgba(15, 23, 42, 0.22);
+      --border-strong-dark: rgba(56, 189, 248, 0.42);
+      --text-light: #0f172a;
+      --text-dark: #e6eefb;
+      --muted-light: #475569;
+      --muted-dark: #94a3b8;
+      --accent-light: #0284c7;
+      --accent-dark: #38bdf8;
+      --accent-soft-light: rgba(2, 132, 199, 0.10);
+      --accent-soft-dark: rgba(56, 189, 248, 0.15);
+      --accent-ink-light: #ffffff;
+      --accent-ink-dark: #041322;
+      --new-bg-light: #dc2626;
+      --new-bg-dark: #f43f5e;
+      --shadow-light: 0 10px 30px -14px rgba(15, 23, 42, 0.16);
+      --shadow-dark: 0 14px 36px -14px rgba(0, 0, 0, 0.65);
+      --scroll-track-light: #e2e8f0;
+      --scroll-track-dark: #0b1426;
+      --scroll-thumb-light: #94a3b8;
+      --scroll-thumb-dark: #334155;
+
+      /* Baseline fallback tokens */
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-2: var(--surface-2-light);
+      --border: var(--border-light);
+      --border-strong: var(--border-strong-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --accent-soft: var(--accent-soft-light);
+      --accent-ink: var(--accent-ink-light);
+      --new-bg: var(--new-bg-light);
+      --shadow: var(--shadow-light);
+      --scroll-track: var(--scroll-track-light);
+      --scroll-thumb: var(--scroll-thumb-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --border: var(--border-dark);
+        --border-strong: var(--border-strong-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --accent-soft: var(--accent-soft-dark);
+        --accent-ink: var(--accent-ink-dark);
+        --new-bg: var(--new-bg-dark);
+        --shadow: var(--shadow-dark);
+        --scroll-track: var(--scroll-track-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+      }
+
+      &:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --border: var(--border-dark);
+        --border-strong: var(--border-strong-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --accent-soft: var(--accent-soft-dark);
+        --accent-ink: var(--accent-ink-dark);
+        --new-bg: var(--new-bg-dark);
+        --shadow: var(--shadow-dark);
+        --scroll-track: var(--scroll-track-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+      }
+
+      &:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-2: var(--surface-2-light);
+        --border: var(--border-light);
+        --border-strong: var(--border-strong-light);
+        --text: var(--text-light);
+        --muted: var(--muted-light);
+        --accent: var(--accent-light);
+        --accent-soft: var(--accent-soft-light);
+        --accent-ink: var(--accent-ink-light);
+        --new-bg: var(--new-bg-light);
+        --shadow: var(--shadow-light);
+        --scroll-track: var(--scroll-track-light);
+        --scroll-thumb: var(--scroll-thumb-light);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+        --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
+        --new-bg: light-dark(var(--new-bg-light), var(--new-bg-dark));
+        --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+        --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+      }
+
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    @supports not (scrollbar-color: auto) {
+      :root::-webkit-scrollbar { width: 10px; height: 10px; }
+      :root::-webkit-scrollbar-track { background: var(--scroll-track); }
+      :root::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Decorative subtle hero backdrop */
+    .shell {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 28px clamp(16px, 3vw, 36px) 56px;
+    }
+
+    /* file:// protocol warning */
+    .file-warning {
+      display: none;
+      margin-bottom: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .file-warning code {
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px 24px;
+      margin-bottom: 22px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 780px;
+    }
+
+    .brand-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo-mark {
+      display: inline-grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), #6366f1);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(22px, 2.4vw, 30px);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--border);
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .stat-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .stat-chip {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .stat-chip strong {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Two-state color-scheme toggle: both states live in markup, CSS hides inactive one */
+    .scheme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+    }
+    .scheme-toggle:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }
+    .scheme-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Default (light resolved): show "switch to dark" */
+    .scheme-toggle .opt-to-light { display: none; }
+    .scheme-toggle .opt-to-dark { display: inline-flex; align-items: center; gap: 6px; }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .scheme-toggle .opt-to-dark {
+        display: none;
+      }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .scheme-toggle .opt-to-light {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .scheme-toggle .opt-to-dark {
+      display: none;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .scheme-toggle .opt-to-light {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Controls bar */
+    .controls {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px 16px;
+      margin: 0 0 24px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+    }
+
+    .cat-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .pill-btn:hover {
+      border-color: var(--border-strong);
+    }
+    .pill-btn[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+    .pill-btn .count {
+      font-size: 11px;
+      opacity: 0.8;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .filter-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 320px;
+      justify-content: flex-end;
+    }
+
+    .search-wrap {
+      position: relative;
+      flex: 1 1 240px;
+      max-width: 380px;
+    }
+    .search-wrap input {
+      width: 100%;
+      height: 36px;
+      padding: 0 34px 0 34px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .search-wrap input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+      border-color: var(--accent);
+    }
+    .search-icon {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      pointer-events: none;
+    }
+    .search-kbd {
+      position: absolute;
+      right: 9px;
+      top: 50%;
+      transform: translateY(-50%);
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .stack-select {
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .stack-select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .result-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .result-bar strong { color: var(--text); font-variant-numeric: tabular-nums; }
+
+    .only-new-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    /* Gallery Grid + Subgrid aligned cards */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .card {
+      position: relative;
+      container-type: inline-size;
+      display: grid;
+      grid-template-rows: auto auto 1fr auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    }
+
+    @supports (grid-template-rows: subgrid) {
+      .grid {
+        row-gap: 20px;
+      }
+      .card {
+        grid-row: span 4;
+        grid-template-rows: subgrid;
+        row-gap: 0;
+      }
+    }
+
+    .card:has(a.card-link:hover) {
+      transform: translateY(-3px);
+      border-color: var(--border-strong);
+    }
+    .card:has(a.card-link:focus-visible) {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    /* Region 1: direct <img> child */
+    .card > img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+    }
+
+    /* Region 2: direct <header> child */
+    .card > header {
+      padding: 14px 16px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.4;
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .badge.stack {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: transparent;
+    }
+    .badge.is-new {
+      background: var(--new-bg);
+      color: #fff;
+      border-color: transparent;
+      letter-spacing: 0.03em;
+    }
+
+    .card > header h2 {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+    }
+
+    .card a.card-link {
+      color: var(--text);
+      text-decoration: none;
+    }
+    .card a.card-link:focus-visible {
+      outline: none; /* focus ring is drawn on .card */
+    }
+    .card a.card-link::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+    }
+
+    .card:has(a.card-link) a:not(.card-link),
+    .card:has(a.card-link) button {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Region 3: direct .card-content wrapper (multiple elements: summary + tags) */
+    .card-content {
+      padding: 4px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .tag-list li {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+
+    /* Region 4: direct <footer> child */
+    .card > footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px 13px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .card-meta-info {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .open-tab-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .open-tab-link:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .open-tab-link:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    @container (max-width: 300px) {
+      .card > header { padding: 12px 12px 4px; }
+      .card-content { padding: 4px 12px 10px; }
+      .card > footer { padding: 9px 12px 11px; }
+      .card > header h2 { font-size: 15px; }
+    }
+
+    /* Empty state */
+    .empty-state {
+      display: none;
+      text-align: center;
+      padding: 56px 20px;
+      border-radius: 16px;
+      border: 1px dashed var(--border-strong);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .empty-state.visible { display: block; }
+    .empty-state h2 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      color: var(--text);
+    }
+    .empty-state p { margin: 0 0 16px; font-size: 13px; }
+    .reset-btn {
+      padding: 8px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .page-footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .page-footer code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--surface-2);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .card, .pill-btn { transition: none; }
+      .card:has(a.card-link:hover) { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div id="file-warning" class="file-warning" role="alert">
+      检测到当前通过 <code>file://</code> 协议打开，部分地图模板拉取 GeoJSON / DEM 会被浏览器 CORS 拦截。请在仓库目录运行
+      <code>python3 -m http.server 8080 -d 3dmap</code> 后访问 <code>http://localhost:8080/</code>。
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-row">
+          <span class="logo-mark" aria-hidden="true">3D</span>
+          <h1>3dmap 交互画廊</h1>
+          <span class="version-pill">v2.0 · 16 套单文件模板</span>
+        </div>
+        <p class="subtitle">
+          零 API Key、真实 Apple Metal GPU 验证的全谱系 3D 地图示例集 — 覆盖数据大屏、智慧城市与轨交、实景 GIS、科学测绘及创意风格化。
+        </p>
+      </div>
+
+      <div class="header-actions">
+        <div class="stat-strip" aria-label="技能库统计">
+          <span class="stat-chip"><strong>16</strong> 模板</span>
+          <span class="stat-chip"><strong>16</strong> 主题</span>
+          <span class="stat-chip"><strong>7</strong> 特效模块</span>
+          <span class="stat-chip"><strong>4</strong> 引擎栈</span>
+        </div>
+        <button id="scheme-toggle" class="scheme-toggle" type="button" title="切换浅色 / 深色界面">
+          <span class="opt-to-dark">
+            <span aria-hidden="true">🌙</span>
+            <span>深色<span class="sr-only">：切换到深色界面</span></span>
+          </span>
+          <span class="opt-to-light">
+            <span aria-hidden="true">☀️</span>
+            <span>浅色<span class="sr-only">：切换到浅色界面</span></span>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <section class="controls" aria-label="筛选与搜索">
+      <div class="controls-row">
+        <div id="cat-bar" class="cat-bar" role="group" aria-label="按地图分类筛选"></div>
+        <div class="filter-right">
+          <div class="search-wrap">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <label for="search-input" class="sr-only">搜索模板名称、场景或特效</label>
+            <input id="search-input" type="search" placeholder="搜索模板、场景、特效或引擎…" autocomplete="off">
+            <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          </div>
+          <label for="stack-select" class="sr-only">按引擎技术栈筛选</label>
+          <select id="stack-select" class="stack-select">
+            <option value="all">全部引擎栈</option>
+            <option value="Three.js">Three.js</option>
+            <option value="MapLibre GL">MapLibre GL</option>
+            <option value="MapLibre + deck.gl">MapLibre + deck.gl</option>
+            <option value="CesiumJS">CesiumJS</option>
+          </select>
+        </div>
+      </div>
+      <div class="result-bar">
+        <span id="result-status" role="status" aria-live="polite">正在显示 <strong>16</strong> / 16 套模板</span>
+        <label class="only-new-label">
+          <input id="only-new" type="checkbox">
+          <span>仅看 v2.0 新增（4 套）</span>
+        </label>
+      </div>
+    </section>
+
+    <main>
+      <div id="gallery-grid" class="grid"></div>
+      <div id="empty-state" class="empty-state">
+        <h2>未找到匹配的 3D 地图模板</h2>
+        <p>尝试放宽关键词、切换分类或重置筛选条件。</p>
+        <button id="reset-filters" class="reset-btn" type="button">重置所有筛选</button>
+      </div>
+    </main>
+
+    <footer class="page-footer">
+      <span>本地服务：<code>python3 -m http.server 8080 -d 3dmap</code> · 所有模板均可独立复制为单文件运行</span>
+      <span>点击任意卡片直接进入交互体验 · 右下角按钮可在新标签页打开</span>
+    </footer>
+  </div>
+
+  <script>
+    'use strict';
+
+    if (location.protocol === 'file:') {
+      document.getElementById('file-warning').style.display = 'block';
+    }
+
+    const esc = (s) => String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+    /* Two-state color-scheme toggle per modern-web-guidance dark-mode-toggle */
+    const SCHEME_KEY = '3dmap-gallery-scheme';
+    const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+    const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function getStoredScheme() {
+      try {
+        const v = localStorage.getItem(SCHEME_KEY);
+        return (v === 'light' || v === 'dark') ? v : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function applySchemeMeta(stored) {
+      schemeMeta.content = stored || 'light dark';
+    }
+
+    document.getElementById('scheme-toggle').addEventListener('click', () => {
+      const stored = getStoredScheme();
+      const sysScheme = darkMedia.matches ? 'dark' : 'light';
+      const currentRendered = stored || sysScheme;
+      const target = currentRendered === 'dark' ? 'light' : 'dark';
+      if (target === sysScheme) {
+        try { localStorage.removeItem(SCHEME_KEY); } catch {}
+        applySchemeMeta(null);
+      } else {
+        try { localStorage.setItem(SCHEME_KEY, target); } catch {}
+        applySchemeMeta(target);
+      }
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === SCHEME_KEY) {
+        applySchemeMeta(getStoredScheme());
+      }
+    });
+
+    /* Catalog of all 16 templates */
+    const CATEGORIES = [
+      { id: 'all', label: '全部' },
+      { id: 'dataviz', label: '数据大屏' },
+      { id: 'city', label: '城市与轨交' },
+      { id: 'geo', label: '真实地理与GIS' },
+      { id: 'science', label: '科学测绘' },
+      { id: 'stylized', label: '创意与风格化' },
+    ];
+
+    const TEMPLATES = [
+      {
+        id: 'china-dashboard-extrude-flylines',
+        title: '中国省份立体挤出与飞线大屏',
+        category: 'dataviz',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '5 套主题',
+        data: 'DataV 中国省界',
+        desc: '经典政府/企业级指挥大屏：省份按指标立体挤出、发光轮廓光墙、动态 OD 飞线、省市下钻爆裂重组与主题溶解转场。',
+        tags: ['光墙', 'OD 飞线', '省市下钻', '爆裂转场', 'PNG/WebM'],
+      },
+      {
+        id: 'threejs-city-twin',
+        title: '智慧城市 CBD 数字孪生',
+        category: 'city',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '330+ 建筑 CBD',
+        desc: '面向园区与城市运维的数字孪生沙盘：建筑生长动画、垂直/径向扫光、程序化夜景窗灯、道路流光、电子围栏、雷达与天气系统。',
+        tags: ['建筑扫光', '夜景窗灯', '道路流光', '电子围栏', '动态天气'],
+      },
+      {
+        id: 'transit-network-3d',
+        title: '3D 地下轨道交通与立体换乘',
+        category: 'city',
+        stack: 'Three.js',
+        isNew: true,
+        themes: '4 套主题',
+        data: '6 线 42 站地铁网',
+        desc: '半透明地表路网下呈现多层深度地下隧道（-12m 至 -28m）、8 座垂直换乘光柱、28 辆实时运行列车、拥挤热力环与跨层路径规划。',
+        tags: ['多层地下轨网', '实时列车', '换乘光柱', '拥挤度环', '路线规划'],
+      },
+      {
+        id: 'lidar-pointcloud-map',
+        title: '机载 LiDAR 28 万激光点云测绘',
+        category: 'science',
+        stack: 'Three.js',
+        isNew: true,
+        themes: '4 套主题',
+        data: 'Terrarium + 滨江城',
+        desc: '单次 Draw Call 渲染 28 万高精彩色点云，支持滨江城市与天门山 DEM 双场景、高程/地物分类/反射强度着色、无人机激光扫面与高程剖切。',
+        tags: ['28 万点云', '高程/分类/强度', '无人机扫描', '高程剖切', '实时测高'],
+      },
+      {
+        id: 'diorama-craft-map',
+        title: '创意材质微缩地图（剪纸 / 黏土 / 晶体）',
+        category: 'stylized',
+        stack: 'Three.js',
+        isNew: true,
+        themes: '3 种材质',
+        data: 'DataV 中国省界',
+        desc: '展馆级手工美学沙盘，一键切换多层棉纸剪纸层叠、圆润柔和黏土微缩、磨砂晶体折射三种物理材质，并内置 10 处立体微缩地标。',
+        tags: ['剪纸层叠', '黏土微缩', '磨砂晶体', '10 处微缩地标', '拖拽导入'],
+      },
+      {
+        id: 'ocean-bathymetry-map',
+        title: '3D 海洋水深地形与远洋航运',
+        category: 'science',
+        stack: 'Three.js',
+        isNew: true,
+        themes: '4 套主题',
+        data: 'world-atlas 印太海域',
+        desc: '立体呈现马里亚纳海沟、琉球海沟、九十度东海岭等海底地形与抗锯齿等深线，支持海面透明剥离、20 艘动态货轮与鼠标实时声呐测深。',
+        tags: ['海底地形剖面', '海面透明剥离', '远洋货轮航线', '实时声呐测深', '等深线'],
+      },
+      {
+        id: 'bars-heatmap-province',
+        title: '省域 3D 柱状 / 热力 / 散点时间轴地图',
+        category: 'dataviz',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: 'DataV 省市边界',
+        desc: '支持 2016–2026 年度时间轴动态播放与拖拽，可在 3D 柱状、热力图、涟漪散点与组合叠加 4 种视图间实时切换并支持省域下钻。',
+        tags: ['时间轴播放', '3D 柱状', '热力图', '涟漪散点', 'PNG/WebM'],
+      },
+      {
+        id: 'wind-flow-map',
+        title: '3D 气象风场与台风粒子流场',
+        category: 'science',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '全球 + 中国近海',
+        desc: '3,600+ 速度着色流场粒子拖尾，支持 3D 全球地球与平面中国近海双视角、动态台风/气旋涡旋演化与鼠标实时风速/风向探测。',
+        tags: ['流场粒子', '台风气旋', '全球/近海切换', '风速探针', 'PNG/WebM'],
+      },
+      {
+        id: 'world-globe-flylines',
+        title: '全球 3D 地球航线与卫星轨道',
+        category: 'dataviz',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: 'world-atlas + 影像',
+        desc: '点阵与实景双模式 3D 地球，集成自转云层、UTC 昼夜晨昏线滑块、近地/同步卫星轨道扫描锥、径向 3D 城市柱与全球大圆飞线。',
+        tags: ['昼夜晨昏线', '卫星轨道', '大圆飞线', '云层大气', '径向 3D 柱'],
+      },
+      {
+        id: 'maplibre-3d-city',
+        title: '实景 3D 城市建筑与地形底图',
+        category: 'geo',
+        stack: 'MapLibre GL',
+        isNew: false,
+        themes: '4 套底图',
+        data: 'OpenFreeMap + DEM',
+        desc: '可无级缩放至街道级的实景 3D 地图：按高度分色的 OSM 3D 建筑白模、真实地形起伏、上海/深圳地标自动导览与实时底图样式切换。',
+        tags: ['OSM 3D 建筑', '街道级缩放', '真实地形', '地标导览', '免 Token'],
+      },
+      {
+        id: 'deckgl-trips-hexagon',
+        title: '海量轨迹动画与 3D 六边形聚合',
+        category: 'geo',
+        stack: 'MapLibre + deck.gl',
+        isNew: false,
+        themes: '3 套底图',
+        data: '高密度轨迹/OD',
+        desc: '面向数万级时空点位与出行轨迹的高性能 GPU 图层：TripsLayer 流动轨迹、3D HexagonLayer 蜂窝聚合、ArcLayer OD 弧线与时间控制。',
+        tags: ['TripsLayer', '3D 六边形聚合', 'ArcLayer', '海量点位', 'GPU 加速'],
+      },
+      {
+        id: 'cesium-terrain',
+        title: '真实全球地形与 GIS 视域分析',
+        category: 'geo',
+        stack: 'CesiumJS',
+        isNew: false,
+        themes: '3 种影像',
+        data: 'Esri + Terrarium DEM',
+        desc: '无需 Cesium ion Token 的真实三维地球与珠峰高程地形，内置动态飞行路线、实时日照阴影、等高线/分层设色及 3D 视域通视分析。',
+        tags: ['真实高程', '日照阴影', '等高线设色', '3D 视域分析', '免 Token'],
+      },
+      {
+        id: 'lowpoly-isometric-island',
+        title: '低多边形等距岛屿与动态天气',
+        category: 'stylized',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '程序化低多边形海岛',
+        desc: '正交等距微缩度假海岛，包含低多边形水波、松林、灯塔、漂浮云朵与交互兴趣点，并支持晴/雨/雪/雷暴动态天气与闪电光照耦合。',
+        tags: ['正交等距', '动态天气', '雷暴闪电', '卡通/日落主题', '景区导览'],
+      },
+      {
+        id: 'hex-game-map',
+        title: '六边形策略棋盘与 A* 寻路',
+        category: 'stylized',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '轴向六边形网格',
+        desc: '战棋与策略游戏风格六边形沙盘：InstancedMesh 多生物群落与聚落建筑、点击起终点实时 A* 路径规划、领土描边与战争迷雾切换。',
+        tags: ['六边形网格', 'A* 寻路', '战争迷雾', '多生物群落', '策略棋盘'],
+      },
+      {
+        id: 'voxel-map',
+        title: '体素世界与真实中国体素化',
+        category: 'stylized',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '96×96 体素 + DataV',
+        desc: '像素/方块风格 3D 地图：InstancedMesh 高性能渲染 96×96 体素地形、昼夜光照循环、村庄树木，并可一键切换真实中国省界体素化。',
+        tags: ['体素方块', '中国地图体素化', '昼夜循环', '实例化渲染', '像素美学'],
+      },
+      {
+        id: 'vintage-paper-map',
+        title: '羊皮纸复古、水墨山河与工程蓝图',
+        category: 'stylized',
+        stack: 'Three.js',
+        isNew: false,
+        themes: '4 套主题',
+        data: '丝绸之路 + 文化地标',
+        desc: '文旅与历史叙事专用艺术地图：浮雕做旧撕边羊皮纸、手绘地标与罗盘玫瑰，一键切换古典羊皮纸、水墨丹青晕染与工程蓝图三大风格。',
+        tags: ['羊皮纸浮雕', '水墨丹青', '工程蓝图', '罗盘手绘', '文旅叙事'],
+      },
+    ];
+
+    const state = {
+      category: 'all',
+      stack: 'all',
+      query: '',
+      onlyNew: false,
+    };
+
+    const catBar = document.getElementById('cat-bar');
+    const grid = document.getElementById('gallery-grid');
+    const emptyState = document.getElementById('empty-state');
+    const resultStatus = document.getElementById('result-status');
+    const searchInput = document.getElementById('search-input');
+    const stackSelect = document.getElementById('stack-select');
+    const onlyNewCheck = document.getElementById('only-new');
+
+    function catLabel(id) {
+      const found = CATEGORIES.find((c) => c.id === id);
+      return found ? found.label : id;
+    }
+
+    function renderCategories() {
+      catBar.innerHTML = CATEGORIES.map((c) => {
+        const count = c.id === 'all'
+          ? TEMPLATES.length
+          : TEMPLATES.filter((t) => t.category === c.id).length;
+        const active = state.category === c.id;
+        return `<button class="pill-btn" type="button" data-cat="${esc(c.id)}" aria-pressed="${active ? 'true' : 'false'}">${esc(c.label)} <span class="count">${count}</span></button>`;
+      }).join('');
+    }
+
+    function matchesFilters(item) {
+      if (state.category !== 'all' && item.category !== state.category) return false;
+      if (state.stack !== 'all' && item.stack !== state.stack) return false;
+      if (state.onlyNew && !item.isNew) return false;
+      if (state.query) {
+        const q = state.query.toLowerCase();
+        const hay = `${item.id} ${item.title} ${catLabel(item.category)} ${item.stack} ${item.data} ${item.desc} ${item.tags.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }
+
+    function renderGrid() {
+      const visible = TEMPLATES.filter(matchesFilters);
+      resultStatus.innerHTML = `正在显示 <strong>${visible.length}</strong> / ${TEMPLATES.length} 套模板`;
+
+      if (visible.length === 0) {
+        grid.innerHTML = '';
+        emptyState.classList.add('visible');
+        return;
+      }
+      emptyState.classList.remove('visible');
+
+      grid.innerHTML = visible.map((t, idx) => {
+        const href = `templates/${encodeURIComponent(t.id)}.html`;
+        const imgSrc = `gallery/${encodeURIComponent(t.id)}.png`;
+        // Per optimize-image-priority: top 2 LCP candidates fetchpriority="high", next 4 default, rest loading="lazy" only
+        let imgPriorityAttr = '';
+        if (idx < 2) {
+          imgPriorityAttr = ' fetchpriority="high"';
+        } else if (idx >= 6) {
+          imgPriorityAttr = ' loading="lazy"';
+        }
+        const newBadge = t.isNew ? '<span class="badge is-new">NEW · v2.0</span>' : '';
+        const tagsHtml = t.tags.map((tag) => `<li>${esc(tag)}</li>`).join('');
+
+        return `<article class="card">
+          <img src="${imgSrc}" alt="${esc(t.title)} 3D 地图预览截图" width="1440" height="900"${imgPriorityAttr}>
+          <header>
+            <div class="badge-row">
+              ${newBadge}
+              <span class="badge stack">${esc(t.stack)}</span>
+              <span class="badge">${esc(catLabel(t.category))}</span>
+            </div>
+            <h2><a class="card-link" href="${href}">${esc(t.title)}</a></h2>
+          </header>
+          <div class="card-content">
+            <p class="card-desc">${esc(t.desc)}</p>
+            <ul class="tag-list" aria-label="核心特性">${tagsHtml}</ul>
+          </div>
+          <footer>
+            <span class="card-meta-info">${esc(t.data)} · ${esc(t.themes)}</span>
+            <a class="open-tab-link" href="${href}" target="_blank" rel="noopener">新标签页 ↗<span class="sr-only">：打开 ${esc(t.title)}</span></a>
+          </footer>
+        </article>`;
+      }).join('');
+    }
+
+    catBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-cat]');
+      if (!btn) return;
+      state.category = btn.dataset.cat;
+      renderCategories();
+      renderGrid();
+    });
+
+    searchInput.addEventListener('input', () => {
+      state.query = searchInput.value.trim();
+      renderGrid();
+    });
+
+    stackSelect.addEventListener('change', () => {
+      state.stack = stackSelect.value;
+      renderGrid();
+    });
+
+    onlyNewCheck.addEventListener('change', () => {
+      state.onlyNew = onlyNewCheck.checked;
+      renderGrid();
+    });
+
+    document.getElementById('reset-filters').addEventListener('click', () => {
+      state.category = 'all';
+      state.stack = 'all';
+      state.query = '';
+      state.onlyNew = false;
+      searchInput.value = '';
+      stackSelect.value = 'all';
+      onlyNewCheck.checked = false;
+      renderCategories();
+      renderGrid();
+    });
+
+    // Keyboard shortcuts: "/" focuses search, Escape clears when focused
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== searchInput && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        searchInput.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInput) {
+        if (searchInput.value) {
+          searchInput.value = '';
+          state.query = '';
+          renderGrid();
+        } else {
+          searchInput.blur();
+        }
+      }
+    });
+
+    renderCategories();
+    renderGrid();
+  </script>
+</body>
+</html>

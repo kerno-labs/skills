@@ -1,0 +1,3095 @@
+<!DOCTYPE html>
+<!--
+=====================================================================================
+  diorama-craft-map.html — 创意材质微缩地图 · 剪纸 / 黏土 / 晶体 (3dmap skill template)
+=====================================================================================
+  PURPOSE
+    Museum-grade 3D craft diorama map of real China administrative geography
+    (Aliyun DataV 100000_full.json + local GeoJSON drag-drop fallback) built with
+    Three.js (r187) + d3-geo (3.1.2). Features three radically distinct physical
+    craft material modes that transform lighting, backdrop, stage plinth, bevel
+    geometry, procedural surface textures, shadows, landmarks, and UI palette:
+
+    1. ✂ 剪纸层叠 (papercut, default showcase):
+       • Multi-layered stepped paper plinths + crisp cut-paper core edges on a
+         textured cotton-paper art board inside a 3D walnut museum shadow-box frame.
+       • Concentric stepped coastal paper waves + vermilion-gold dashed stitching
+         for the South China Sea nine-dash feature (100000_JD).
+       • Warm gallery palette (朱红、赭石、黛青、杏黄、月白) with directional
+         soft shadows (PCFShadowMap + shadow.radius) and procedural cotton-fiber
+         diffuse/bump textures.
+
+    2. 🧸 黏土微缩 (clay):
+       • Thick, plump beveled polymer-clay cushions (bevelThickness: 0.45,
+         bevelSegments: 4) with vertex smoothing & adaptive bevel safety for islands.
+       • Matte pastel clay material (roughness: 0.91) with procedural handmade
+         mineral-speckle & thumbprint dimple bump texture on a rounded birch/ceramic
+         diorama tray with floating clay clouds and softbox studio lighting.
+       • 10 adorable stylized miniature 3D cultural landmarks standing on iconic
+         provinces (Beijing Great Wall tower, Sichuan Panda & Bamboo, Shanghai
+         Oriental Pearl spire, Tibet Everest peak & Potala, Zhejiang West Lake
+         Pagoda & Pine, Hainan Tropical Palm, Shaanxi Wild Goose Pagoda, Guangdong
+         Canton Tower, Heilongjiang Ice Pavilion, Xinjiang Silk Road Yurt).
+
+    3. 💎 磨砂玻璃晶体 (crystal):
+       • Chamfered translucent frosted crystal prisms (MeshPhysicalMaterial:
+         roughness 0.20, metalness 0.08, clearcoat 1.0, RoomEnvironment PMREM
+         studio reflections) + luminous faceted specular edges.
+       • Floating over a dark obsidian-indigo reflective studio pedestal with a
+         Metal-safe colored caustic refraction floor shader, cyan/amethyst rim
+         lights, and restrained UnrealBloomPass (default EffectComposer target).
+
+  HOW TO CUSTOMIZE
+    - CONFIG        : DataV GeoJSON URL, Mercator center/scale, default mode,
+                      camera framing, URL query overrides (?mode=clay&shot=1).
+    - THEME         : CRAFT_MODES defines all 3 craft presets (palette names & hex,
+                      geometry parameters, lighting, stage styling, UI CSS tokens).
+    - DATA          : PROVINCE_META stores curated Chinese cultural landmarks,
+                      intangible crafts, elevation tiers (1-5), and demo popularity
+                      indices (labeled "示例数据") for all 34 provincial regions;
+                      LANDMARK_SPECS defines the 10 procedural 3D miniature props.
+
+  KEY FUNCTIONS
+    loadGeoData()               fetch DataV 100000_full.json with timeout & drag-drop fallback
+    buildCraftDiorama(modeKey)  rebuild stage, provinces, edges, nine-dash & 3D landmarks
+    buildProvinceGeometry(...)  build stepped papercut / plump clay / chamfered crystal geometry
+    buildLandmarkProp(spec, m)  construct multi-part miniature cultural 3D prop for active craft
+    applyCraftMode(modeKey)     switch lighting, PMREM env, shadows, bloom & glassmorphism HUD
+    focusProvince(region)       smooth camera glide + gallery story card reveal
+    createMapRecorder(...)      inlined PNG screenshot & WebM MediaRecorder exporter
+=====================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>创意材质微缩地图 · 剪纸 / 黏土 / 晶体</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg0: #f3ece0;
+    --bg1: #d9ccb6;
+    --fg: #2b2018;
+    --muted: rgba(43, 32, 24, 0.66);
+    --accent: #c2422d;
+    --accent2: #b98234;
+    --accent-fg: #ffffff;
+    --panel: rgba(252, 248, 240, 0.80);
+    --panel-strong: rgba(255, 252, 246, 0.94);
+    --line: rgba(112, 82, 52, 0.20);
+    --card-bg: rgba(185, 130, 52, 0.09);
+    --btn-bg: rgba(120, 84, 50, 0.08);
+    --btn-hover: rgba(120, 84, 50, 0.16);
+    --shadow: 0 14px 36px rgba(48, 30, 14, 0.15);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+    --badge-bg: rgba(194, 66, 45, 0.12);
+    --badge-fg: #a1301d;
+    --font: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --serif: 'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, monospace;
+  }
+
+  html.mode-clay {
+    color-scheme: light;
+    --bg0: #fbf3e9;
+    --bg1: #eadcc9;
+    --fg: #382922;
+    --muted: rgba(56, 41, 34, 0.66);
+    --accent: #d9644a;
+    --accent2: #549068;
+    --accent-fg: #ffffff;
+    --panel: rgba(255, 251, 246, 0.82);
+    --panel-strong: rgba(255, 253, 250, 0.95);
+    --line: rgba(138, 98, 74, 0.20);
+    --card-bg: rgba(217, 100, 74, 0.08);
+    --btn-bg: rgba(138, 98, 74, 0.09);
+    --btn-hover: rgba(138, 98, 74, 0.17);
+    --shadow: 0 14px 36px rgba(82, 50, 32, 0.13);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --badge-bg: rgba(84, 144, 104, 0.14);
+    --badge-fg: #346b47;
+  }
+
+  html.mode-crystal {
+    color-scheme: dark;
+    --bg0: #0d152b;
+    --bg1: #050812;
+    --fg: #eaf3ff;
+    --muted: rgba(214, 232, 255, 0.68);
+    --accent: #38d6f5;
+    --accent2: #a78bfa;
+    --accent-fg: #05131f;
+    --panel: rgba(11, 18, 36, 0.74);
+    --panel-strong: rgba(14, 22, 44, 0.92);
+    --line: rgba(125, 211, 252, 0.22);
+    --card-bg: rgba(56, 214, 245, 0.09);
+    --btn-bg: rgba(148, 197, 255, 0.10);
+    --btn-hover: rgba(148, 197, 255, 0.20);
+    --shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    --badge-bg: rgba(56, 214, 245, 0.16);
+    --badge-fg: #8be9fd;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg1); color: var(--fg);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+    accent-color: var(--accent);
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    color: var(--fg);
+  }
+
+  #stage { position: fixed; inset: 0; z-index: 1; }
+  #stage canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+  #stage canvas:active { cursor: grabbing; }
+  #stage canvas.hovering { cursor: pointer; }
+
+  .glass {
+    background: var(--panel);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: var(--shadow), var(--inset);
+  }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+
+  /* ---------- Top-Left Exhibition Title Card ---------- */
+  #titleCard {
+    position: fixed; left: 20px; top: 20px; z-index: 10;
+    width: 298px; padding: 15px 17px 14px;
+  }
+  .title-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; flex: none;
+    display: grid; place-items: center; font-size: 17px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: var(--accent-fg);
+    box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+  #titleCard h1 {
+    font-size: 17px; font-weight: 700; letter-spacing: 0.8px; line-height: 1.22;
+    white-space: nowrap;
+  }
+  .demo-badge {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px;
+    padding: 3px 8px; border-radius: 999px; flex: none; white-space: nowrap;
+    background: var(--badge-bg); color: var(--badge-fg);
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  .title-sub {
+    margin-top: 7px; font-size: 11.5px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .kpi-grid {
+    margin-top: 11px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
+  }
+  .kpi-box {
+    padding: 7px 8px; border-radius: 10px;
+    background: var(--card-bg); border: 1px solid var(--line);
+  }
+  .kpi-box b {
+    display: block; font-size: 14px; font-weight: 700; color: var(--accent);
+    font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .kpi-box span {
+    display: block; font-size: 10.5px; color: var(--muted); margin-top: 2px;
+  }
+  .title-foot {
+    margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: var(--muted);
+  }
+  .file-trigger {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 11px; font-weight: 600;
+    cursor: pointer; user-select: none; min-block-size: 26px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+
+  /* ---------- Top-Center Prominent Craft Mode Switcher ---------- */
+  #modeBar {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 12; padding: 6px; border-radius: 18px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .mode-btn {
+    border: 1px solid transparent; background: transparent; color: var(--fg);
+    border-radius: 12px; padding: 8px 15px; min-block-size: 40px; min-inline-size: 116px;
+    font: inherit; font-size: 13px; font-weight: 700; letter-spacing: 0.4px;
+    cursor: pointer; user-select: none; white-space: nowrap;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  }
+  .mode-btn .m-ico { font-size: 15px; line-height: 1; }
+  .mode-btn[aria-pressed="true"] {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 68%, var(--accent2)));
+    color: var(--accent-fg);
+    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+    box-shadow: 0 5px 16px color-mix(in srgb, var(--accent) 36%, transparent);
+  }
+
+  /* ---------- Top-Right Craft Spec & Cultural Landmarks ---------- */
+  #craftPanel {
+    position: fixed; right: 20px; top: 20px; z-index: 10;
+    width: 268px; padding: 14px 15px 13px;
+  }
+  .sec-hd {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.8px;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .sec-hd .lbl { display: flex; align-items: center; gap: 7px; }
+  .sec-hd .lbl::before {
+    content: ""; width: 3.5px; height: 12px; border-radius: 2px;
+    background: linear-gradient(var(--accent), var(--accent2));
+  }
+  .sec-hd small { font-size: 10.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .craft-desc {
+    font-size: 11.5px; line-height: 1.55; color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .spec-chips {
+    display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px;
+  }
+  .spec-chip {
+    font-size: 10.5px; padding: 3px 7px; border-radius: 7px;
+    background: var(--card-bg); border: 1px solid var(--line);
+    color: var(--fg); font-variant-numeric: tabular-nums;
+  }
+  .lm-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .lm-btn {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 9px; padding: 6px 8px; min-block-size: 30px;
+    font: inherit; font-size: 11.5px; font-weight: 600; text-align: left;
+    cursor: pointer; user-select: none; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .lm-btn .dot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+    background: var(--accent);
+  }
+  .lm-btn.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--fg);
+  }
+
+  /* ---------- Bottom-Left Craft Palette Legend ---------- */
+  #legendPanel {
+    position: fixed; left: 20px; bottom: 20px; z-index: 10;
+    width: 262px; padding: 13px 15px 12px;
+  }
+  .swatch-grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+    margin-bottom: 8px;
+  }
+  .swatch-item {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    font-size: 10.5px; color: var(--muted);
+  }
+  .swatch-chip {
+    width: 100%; height: 14px; border-radius: 6px;
+    border: 1px solid rgba(127, 127, 127, 0.25);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+  .tier-row {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: var(--muted);
+    padding-top: 7px; border-top: 1px dashed var(--line);
+    gap: 8px;
+  }
+  .tier-bars {
+    display: inline-flex; align-items: flex-end; gap: 3px; height: 14px;
+  }
+  .tier-bars i {
+    display: block; width: 6px; border-radius: 2px 2px 0 0;
+    background: var(--accent); opacity: 0.78;
+  }
+  .stitch-row {
+    margin-top: 6px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: var(--muted);
+  }
+  .stitch-key { display: inline-flex; align-items: center; gap: 6px; }
+  .stitch-line {
+    width: 22px; height: 0; border-top: 2px dashed var(--accent);
+  }
+
+  /* ---------- Bottom-Center Accessible Toolbar ---------- */
+  #toolbar {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    z-index: 11; padding: 6px 10px; border-radius: 16px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  #toolbar [role="group"] {
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  #toolbar [role="separator"] {
+    width: 1px; height: 22px; margin: 0 3px;
+    border-inline-start: 1px solid var(--line);
+  }
+  .tb-btn {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 10px; padding: 6px 11px; min-block-size: 32px; min-inline-size: 32px;
+    font: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer; user-select: none; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .tb-btn[aria-pressed="true"] {
+    background: var(--accent); color: var(--accent-fg);
+    border-color: var(--accent);
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+  .tb-btn.recording {
+    background: #d92d20; color: #ffffff; border-color: #d92d20;
+    box-shadow: 0 0 0 3px rgba(217, 45, 32, 0.24);
+  }
+
+  /* ---------- Bottom-Right Selected Province Gallery Card ---------- */
+  #detailCard {
+    position: fixed; right: 20px; bottom: 20px; z-index: 10;
+    width: 268px; padding: 14px 15px 13px;
+    display: none;
+  }
+  #detailCard.open { display: block; }
+  .dt-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  }
+  .dt-title { display: flex; align-items: center; gap: 8px; }
+  .dt-swatch {
+    width: 12px; height: 12px; border-radius: 4px; flex: none;
+    border: 1px solid rgba(127, 127, 127, 0.35);
+  }
+  .dt-title h2 { font-size: 16px; font-weight: 700; line-height: 1.2; }
+  .dt-close {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 8px; min-inline-size: 26px; min-block-size: 26px;
+    cursor: pointer; font: inherit; font-size: 14px; line-height: 1;
+    display: grid; place-items: center;
+  }
+  .dt-body {
+    margin-top: 9px; display: grid; gap: 6px; font-size: 11.5px;
+  }
+  .dt-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  }
+  .dt-row span { color: var(--muted); flex: none; }
+  .dt-row strong { font-weight: 600; text-align: right; }
+  .dt-meter {
+    margin-top: 3px; height: 6px; border-radius: 999px; overflow: hidden;
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+  .dt-meter i {
+    display: block; height: 100%; border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent2), var(--accent));
+  }
+  .dt-actions {
+    margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line);
+    display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted);
+  }
+  .dt-back {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 8px; padding: 4px 10px; min-block-size: 26px;
+    font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+
+  /* ---------- Floating Hover Gallery Tooltip ---------- */
+  #hoverTip {
+    position: fixed; z-index: 20; pointer-events: none;
+    display: none; min-width: 218px; max-width: 264px;
+    padding: 11px 13px; border-radius: 13px;
+    background: var(--panel-strong);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    font-size: 11.5px; line-height: 1.5;
+  }
+  #hoverTip .ht-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 6px;
+  }
+  #hoverTip .ht-name {
+    display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700;
+  }
+  #hoverTip .ht-dot {
+    width: 11px; height: 11px; border-radius: 4px; flex: none;
+    border: 1px solid rgba(127, 127, 127, 0.35);
+  }
+  #hoverTip .ht-tier {
+    font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px;
+    background: var(--card-bg); color: var(--accent); border: 1px solid var(--line);
+  }
+  #hoverTip .ht-kv {
+    display: flex; justify-content: space-between; gap: 10px; margin-top: 3px;
+  }
+  #hoverTip .ht-kv span { color: var(--muted); flex: none; }
+  #hoverTip .ht-kv b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  #hoverTip .ht-bar {
+    margin-top: 7px; height: 5px; border-radius: 999px; overflow: hidden;
+    background: color-mix(in srgb, var(--fg) 10%, transparent);
+  }
+  #hoverTip .ht-bar i {
+    display: block; height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent));
+  }
+
+  /* ---------- Loading / Error / Drag-Drop / Toast ---------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 24px; text-align: center;
+    background: radial-gradient(circle at 50% 44%, var(--bg0), var(--bg1));
+  }
+  .overlay.hidden { display: none; }
+  .spinner {
+    width: 44px; height: 44px; border-radius: 50%;
+    border: 3px solid var(--line); border-top-color: var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loading p { font-size: 14px; font-weight: 600; letter-spacing: 1px; }
+  #loading small { font-size: 11.5px; color: var(--muted); }
+  #errorBox {
+    max-width: 420px; padding: 22px 24px;
+  }
+  #errorBox h2 { font-size: 17px; margin-bottom: 8px; }
+  #errorBox .err-msg { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; line-height: 1.5; }
+  #errorBox .err-btns { display: flex; justify-content: center; gap: 10px; margin-bottom: 12px; }
+  #errorBox .drop-note {
+    font-size: 11.5px; color: var(--muted); padding: 10px; border-radius: 10px;
+    border: 1px dashed var(--line);
+  }
+  #dropOverlay {
+    position: fixed; inset: 16px; z-index: 40; display: none;
+    align-items: center; justify-content: center;
+    border: 2px dashed var(--accent); border-radius: 22px;
+    background: color-mix(in srgb, var(--panel-strong) 86%, transparent);
+    backdrop-filter: blur(10px); font-size: 18px; font-weight: 700;
+    color: var(--accent); letter-spacing: 1px;
+  }
+  #dropOverlay.show { display: flex; }
+  #toast {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    z-index: 25; padding: 8px 16px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; display: none; pointer-events: none;
+  }
+  #toast.show { display: block; }
+
+  /* Focus & Hover Accessibility */
+  button:focus-visible, label.file-trigger:focus-within {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .mode-btn:not([aria-pressed="true"]):hover,
+    .tb-btn:not([aria-pressed="true"]):hover,
+    .lm-btn:hover, .file-trigger:hover, .dt-close:hover, .dt-back:hover {
+      background: var(--btn-hover);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mode-btn, .tb-btn, .lm-btn, .file-trigger, .dt-close, .dt-back {
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.14s ease;
+    }
+    .mode-btn:active, .tb-btn:active, .lm-btn:active { transform: translateY(1px); }
+  }
+  @media (pointer: coarse) {
+    .tb-btn, .mode-btn, .lm-btn { min-block-size: 40px; }
+  }
+  @media (forced-colors: active) {
+    .mode-btn[aria-pressed="true"], .tb-btn[aria-pressed="true"] {
+      background: Highlight; color: HighlightText; border-color: ButtonText;
+    }
+    .glass, #hoverTip { border-color: ButtonText; }
+  }
+  @media (max-width: 1120px) {
+    #craftPanel { display: none; }
+    #legendPanel { width: 224px; }
+  }
+  @media (max-width: 780px) {
+    #titleCard { width: calc(100vw - 32px); left: 16px; top: 12px; }
+    #modeBar { top: auto; bottom: 72px; }
+    #legendPanel, #detailCard { display: none !important; }
+    #toolbar { bottom: 12px; max-width: calc(100vw - 24px); overflow-x: auto; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm",
+  "topojson-client": "https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/+esm"
+} }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+
+<!-- Top-Left Title & KPI Exhibition Card -->
+<section id="titleCard" class="glass" aria-label="地图展签信息">
+  <div class="title-top">
+    <div class="brand-wrap">
+      <div class="brand-mark" id="brandIcon" aria-hidden="true">✂</div>
+      <h1>创意材质微缩地图</h1>
+    </div>
+    <span class="demo-badge">示例数据</span>
+  </div>
+  <div class="title-sub">
+    <span id="subDesc">中国省域艺术沙盘 · 剪纸 / 黏土 / 晶体</span>
+  </div>
+  <div class="kpi-grid">
+    <div class="kpi-box"><b id="kpiRegions">34</b><span>省区单元</span></div>
+    <div class="kpi-box"><b id="kpiLandmarks">10</b><span>微缩地标</span></div>
+    <div class="kpi-box"><b id="kpiCraft">剪纸层叠</b><span>当前材质</span></div>
+  </div>
+  <div class="title-foot">
+    <span id="geoSourceNote">DataV 中国省界 · 支持拖拽导入</span>
+    <label class="file-trigger" tabindex="0">导入 GeoJSON<input id="fileInputTop" type="file" accept=".json,.geojson,application/json" hidden /></label>
+  </div>
+</section>
+
+<!-- Top-Center Prominent Craft Material Switcher -->
+<nav id="modeBar" class="glass" role="group" aria-label="创意材质模式切换">
+  <button type="button" class="mode-btn" data-mode="papercut" aria-pressed="true"><span class="m-ico" aria-hidden="true">✂</span><span>剪纸层叠</span></button>
+  <button type="button" class="mode-btn" data-mode="clay" aria-pressed="false"><span class="m-ico" aria-hidden="true">🧸</span><span>黏土微缩</span></button>
+  <button type="button" class="mode-btn" data-mode="crystal" aria-pressed="false"><span class="m-ico" aria-hidden="true">💎</span><span>磨砂晶体</span></button>
+</nav>
+
+<!-- Top-Right Material Craft Inspector & Quick Cultural Focus -->
+<aside id="craftPanel" class="glass" aria-label="材质工艺与文化地标">
+  <div class="sec-hd">
+    <span class="lbl" id="craftTitle">剪纸层叠工艺</span>
+    <small id="craftTag">手工棉纸 · 展盒</small>
+  </div>
+  <p class="craft-desc" id="craftDesc">多层无倒角阶梯卡纸叠摞，细棉纸纤维纹理配朱红烫金描边与胡桃木微缩展盒。</p>
+  <div class="spec-chips" id="craftSpecs"></div>
+  <div class="sec-hd">
+    <span class="lbl">精选微缩地标</span>
+    <small>点击聚焦省区</small>
+  </div>
+  <div class="lm-grid" id="landmarkGrid"></div>
+</aside>
+
+<!-- Bottom-Left Craft Palette Legend -->
+<aside id="legendPanel" class="glass" aria-label="材质色卡图例">
+  <div class="sec-hd">
+    <span class="lbl" id="legendTitle">展馆纸艺色卡</span>
+    <small>5色雅致分层</small>
+  </div>
+  <div class="swatch-grid" id="swatchGrid"></div>
+  <div class="tier-row">
+    <span>高度层阶 · 示例文创热度</span>
+    <span class="tier-bars" aria-hidden="true">
+      <i style="height:4px"></i><i style="height:6px"></i><i style="height:9px"></i><i style="height:11px"></i><i style="height:14px"></i>
+    </span>
+  </div>
+  <div class="stitch-row">
+    <span class="stitch-key"><i class="stitch-line" aria-hidden="true"></i><span id="stitchLabel">南海诸岛虚线针脚</span></span>
+    <span>悬停抬升 · 点击聚焦</span>
+  </div>
+</aside>
+
+<!-- Bottom-Center Accessible Control Toolbar -->
+<div id="toolbar" class="glass" role="toolbar" focusgroup="toolbar wrap" aria-label="微缩沙盘控制栏" aria-controls="stage">
+  <div role="group" aria-label="图层与展示开关">
+    <button type="button" class="tb-btn" id="btnProps" aria-pressed="true" title="显示或隐藏立体微缩文化地标">🏛 立体微缩地标</button>
+    <button type="button" class="tb-btn" id="btnRotate" aria-pressed="false" title="开启或暂停慢速展台旋转">↻ 自动旋转</button>
+    <button type="button" class="tb-btn" id="btnShadow" aria-pressed="true" title="开启或关闭柔光方向阴影">☀ 柔光阴影</button>
+  </div>
+  <span role="separator" aria-orientation="vertical"></span>
+  <div role="group" aria-label="视角与导出操作">
+    <button type="button" class="tb-btn" id="btnReset" title="返回全国展台全景视角">↺ 重置视角</button>
+    <button type="button" class="tb-btn" id="btnShot" title="导出当前视图高清 PNG 截图">📷 截图</button>
+    <button type="button" class="tb-btn" id="btnRec" title="开始或停止录制 WebM 视频">⏺ 录屏</button>
+  </div>
+</div>
+
+<!-- Bottom-Right Selected Province Story Card -->
+<aside id="detailCard" class="glass" aria-label="省区文创展签">
+  <div class="dt-head">
+    <div class="dt-title">
+      <i class="dt-swatch" id="dtSwatch" aria-hidden="true"></i>
+      <h2 id="dtName">—</h2>
+    </div>
+    <button type="button" class="dt-close" id="dtClose" aria-label="关闭省区展签">×</button>
+  </div>
+  <div class="dt-body">
+    <div class="dt-row"><span>文化地标</span><strong id="dtLandmark">—</strong></div>
+    <div class="dt-row"><span>传统工艺</span><strong id="dtCraft">—</strong></div>
+    <div class="dt-row"><span>代表色彩</span><strong id="dtColor">—</strong></div>
+    <div class="dt-row"><span>示例文创热度</span><strong id="dtScore">—</strong></div>
+    <div class="dt-meter"><i id="dtMeter" style="width:0%"></i></div>
+  </div>
+  <div class="dt-actions">
+    <span id="dtTier">第 1 层 · 示例数据</span>
+    <button type="button" class="dt-back" id="dtBack">返回全景</button>
+  </div>
+</aside>
+
+<!-- Floating Hover Gallery Tooltip -->
+<div id="hoverTip" role="tooltip" aria-hidden="true"></div>
+
+<!-- Live Region for Toolbar Action Announcements -->
+<p id="srStatus" class="sr-only" role="status" aria-live="polite"></p>
+<div id="toast" class="glass" aria-live="polite"></div>
+
+<!-- Loading / Error / Drag-Drop Overlays -->
+<div id="loading" class="overlay">
+  <div class="spinner" aria-hidden="true"></div>
+  <p id="loadingText">正在铺展棉纸画板与省域剪纸…</p>
+  <small id="loadingSub">加载中国标准行政区划 GeoJSON 数据</small>
+</div>
+
+<div id="errorOverlay" class="overlay hidden">
+  <div id="errorBox" class="glass">
+    <h2>地图边界数据加载失败</h2>
+    <p class="err-msg" id="errMsg">无法访问 DataV GeoJSON 服务。</p>
+    <div class="err-btns">
+      <button type="button" class="tb-btn" id="btnRetry">重新加载</button>
+      <label class="file-trigger" tabindex="0">选择本地 GeoJSON<input id="fileInputErr" type="file" accept=".json,.geojson,application/json" hidden /></label>
+    </div>
+    <div class="drop-note">或将本地 <code>.json / .geojson</code> 文件直接拖拽到页面任意位置（兼容 DataV 行政区划格式）</div>
+  </div>
+</div>
+
+<div id="dropOverlay">释放文件即可切换为自定义微缩沙盘</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { geoMercator } from 'd3-geo';
+
+/* =============================================================================
+ * CONFIG
+ * ===========================================================================*/
+const QS = new URLSearchParams(location.search);
+const CONFIG = {
+  geoUrl: 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json',
+  fetchTimeout: QS.has('timeout') ? Number(QS.get('timeout')) : 16000,
+  chinaCenter: [104.2, 35.8],
+  chinaScale: 86,
+  fitSize: 96,
+  defaultMode: 'papercut',
+  seed: 20261127,
+  shotMode: QS.has('shot'),
+  camHomePos: [0, 95, 96],
+  camHomeTarget: [0, 0.8, 2.2],
+  storageKey: '3dmap-diorama-craft-mode',
+};
+
+const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+const fmt = (n) => Math.round(n).toLocaleString('zh-CN');
+const normName = (s = '') => String(s)
+  .replace(/(省|市|自治区|特别行政区|壮族|回族|维吾尔|地区|盟)$/g, '')
+  .replace(/(壮族|回族|维吾尔)/g, '')
+  .trim();
+const isJDFeature = (f) => {
+  const code = String(f?.properties?.adcode ?? '');
+  return code.includes('JD') || !f?.properties?.name;
+};
+
+function mulberry32(a) {
+  return () => {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hashStr(s) {
+  let h = 2166136261;
+  for (const ch of String(s)) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/* =============================================================================
+ * THEME — 3 Signature Craft Material Modes (剪纸层叠 / 黏土微缩 / 磨砂玻璃晶体)
+ * ===========================================================================*/
+const CRAFT_MODES = {
+  papercut: {
+    key: 'papercut',
+    label: '剪纸层叠',
+    icon: '✂',
+    htmlClass: 'mode-papercut',
+    craftTitle: '剪纸层叠工艺',
+    craftTag: '手工棉纸 · 展盒',
+    craftDesc: '多层无倒角阶梯卡纸叠摞，细腻棉纸纤维与裁切白边在展馆斜射柔光下投出层叠剪影。',
+    legendTitle: '展馆纸艺色卡',
+    stitchLabel: '南海诸岛朱金针脚',
+    specs: ['无倒角利落切边', '棉纸纤维纹理', '5阶层叠纸托', '胡桃木微缩展盒'],
+    bgGradient: ['#f5eee2', '#d7c8b0'],
+    palette: [
+      { name: '朱红', hex: '#c84b36' },
+      { name: '赭石', hex: '#c9884c' },
+      { name: '黛青', hex: '#497077' },
+      { name: '杏黄', hex: '#e2b562' },
+      { name: '月白', hex: '#dadfd4' },
+    ],
+    edgeColor: '#d9a452',
+    edgeHover: '#c2422d',
+    jdColor: '#b9442e',
+    bloom: null,
+    exposure: 1.02,
+    lights: {
+      hemi: ['#fffaf0', '#bfa889', 1.08],
+      key: ['#fff0d4', 2.75, [-66, 62, 48]],
+      rim: ['#e6eff5', 0.48, [58, 38, -52]],
+      accent: ['#ffe6c4', 0.22, [0, 34, 58]],
+    },
+    shadowRadius: 3.6,
+  },
+  clay: {
+    key: 'clay',
+    label: '黏土微缩',
+    icon: '🧸',
+    htmlClass: 'mode-clay',
+    craftTitle: '软陶黏土工艺',
+    craftTag: '圆润倒角 · 柔光箱',
+    craftDesc: '厚实软陶圆角倒角与手作矿石斑点肌理，搭配柔光棚布光、陶盘海湾与呆萌微缩地标。',
+    legendTitle: '马卡龙软陶色卡',
+    stitchLabel: '南海诸岛陶彩虚线',
+    specs: ['圆润厚倒角 0.45', '哑光粗糙度 0.91', '手作指纹斑点凹凸', '微缩立体雕塑群'],
+    bgGradient: ['#fdf5ec', '#e9dac7'],
+    palette: [
+      { name: '蜜桃陶', hex: '#ee9a80' },
+      { name: '奶油杏', hex: '#f4d488' },
+      { name: '鼠尾草', hex: '#94c39e' },
+      { name: '雾霾蓝', hex: '#88b8d8' },
+      { name: '芋泥紫', hex: '#c5add9' },
+    ],
+    edgeColor: '#f9f2e7',
+    edgeHover: '#d9644a',
+    jdColor: '#d97862',
+    bloom: null,
+    exposure: 1.03,
+    lights: {
+      hemi: ['#f2f8ff', '#dfc4a8', 1.32],
+      key: ['#fff7eb', 2.40, [-54, 72, 52]],
+      rim: ['#ffe3d4', 0.68, [58, 46, -44]],
+      accent: ['#e0f2fe', 0.30, [-34, 34, -56]],
+    },
+    shadowRadius: 5.0,
+  },
+  crystal: {
+    key: 'crystal',
+    label: '磨砂晶体',
+    icon: '💎',
+    htmlClass: 'mode-crystal',
+    craftTitle: '磨砂晶体工艺',
+    craftTag: '清漆折射 · 焦散光',
+    craftDesc: '切面磨砂半透晶柱配工作室环境反射、炫彩棱边与曜石展台底部焦散光影。',
+    legendTitle: '幻彩磨砂晶石色卡',
+    stitchLabel: '南海诸岛冰晶光丝',
+    specs: ['清漆层 Clearcoat 1.0', '磨砂粗糙度 0.24', 'PMREM 环境反射', '曜石焦散展台'],
+    bgGradient: ['#0e1730', '#040710'],
+    palette: [
+      { name: '冰蓝', hex: '#1c75b8' },
+      { name: '雾紫', hex: '#644ec2' },
+      { name: '碧晶', hex: '#158a82' },
+      { name: '月银', hex: '#637a9c' },
+      { name: '蔷薇', hex: '#a63e7c' },
+    ],
+    edgeColor: '#7be8ff',
+    edgeHover: '#ffffff',
+    jdColor: '#56d8f5',
+    bloom: { strength: 0.16, radius: 0.34, threshold: 0.96 },
+    exposure: 0.95,
+    lights: {
+      hemi: ['#74a4eb', '#0d1328', 0.46],
+      key: ['#e8f4ff', 1.10, [-52, 74, 58]],
+      rim: ['#38d9f5', 0.78, [-72, 20, -48]],
+      accent: ['#a78bfa', 0.75, [70, 22, -32]],
+    },
+    shadowRadius: 3.2,
+  },
+};
+
+function getInitialMode() {
+  const q = QS.get('mode');
+  if (q && CRAFT_MODES[q]) return q;
+  try {
+    const saved = localStorage.getItem(CONFIG.storageKey);
+    if (saved && CRAFT_MODES[saved]) return saved;
+  } catch (_) { /* ignore storage restrictions */ }
+  return CONFIG.defaultMode;
+}
+let activeModeKey = getInitialMode();
+
+/* =============================================================================
+ * DATA — Curated Chinese Cultural Craft Metadata (示例数据) & 10 Mini Landmarks
+ * ===========================================================================*/
+const PROVINCE_META = {
+  '北京': { landmark: '万里长城 · 故宫角楼', craft: '京派剪纸 · 景泰蓝', score: 986, tier: 5, cIdx: 0 },
+  '天津': { landmark: '津门古楼 · 天津之眼', craft: '杨柳青年画 · 泥人张', score: 824, tier: 3, cIdx: 3 },
+  '河北': { landmark: '避暑山庄 · 赵州古桥', craft: '蔚县点染剪纸 · 衡水内画', score: 782, tier: 2, cIdx: 4 },
+  '山西': { landmark: '平遥古城 · 应县木塔', craft: '平遥推光漆 · 晋中剪纸', score: 818, tier: 3, cIdx: 3 },
+  '内蒙古': { landmark: '呼伦贝尔 · 响沙湾', craft: '蒙古族皮艺 · 毡绣', score: 746, tier: 2, cIdx: 2 },
+  '辽宁': { landmark: '沈阳故宫 · 滨海星海', craft: '岫岩玉雕 · 满族剪纸', score: 774, tier: 2, cIdx: 3 },
+  '吉林': { landmark: '长白山天池 · 雾凇岛', craft: '松花石砚 · 关东剪纸', score: 728, tier: 2, cIdx: 4 },
+  '黑龙江': { landmark: '索菲亚冰穹 · 冰雪林海', craft: '赫哲鱼皮画 · 桦树皮艺', score: 805, tier: 3, cIdx: 0 },
+  '上海': { landmark: '东方明珠 · 外滩万国楼', craft: '海派剪纸 · 嘉定竹刻', score: 974, tier: 5, cIdx: 0 },
+  '江苏': { landmark: '苏州园林 · 夫子庙秦淮', craft: '苏绣 · 宜兴紫砂', score: 938, tier: 4, cIdx: 2 },
+  '浙江': { landmark: '西湖宝塔 · 富春山水', craft: '龙泉青瓷 · 杭州丝绸', score: 952, tier: 5, cIdx: 3 },
+  '安徽': { landmark: '黄山迎客松 · 宏村月沼', craft: '宣纸古法 · 徽州三雕', score: 864, tier: 3, cIdx: 4 },
+  '福建': { landmark: '永定土楼 · 鼓浪屿', craft: '德化白瓷 · 福州脱胎漆', score: 879, tier: 4, cIdx: 1 },
+  '江西': { landmark: '滕王阁 · 庐山云海', craft: '景德镇青花瓷 · 傩面雕', score: 842, tier: 3, cIdx: 2 },
+  '山东': { landmark: '泰山南天门 · 曲阜三孔', craft: '潍坊风筝 · 高密剪纸', score: 886, tier: 4, cIdx: 1 },
+  '河南': { landmark: '龙门石窟 · 少林塔林', craft: '汴绣 · 钧瓷窑变', score: 872, tier: 3, cIdx: 0 },
+  '湖北': { landmark: '黄鹤楼 · 武当金顶', craft: '楚式漆器 · 汉绣剪纸', score: 891, tier: 4, cIdx: 3 },
+  '湖南': { landmark: '张家界奇峰 · 岳阳楼', craft: '湘绣 · 醴陵釉下五彩', score: 868, tier: 3, cIdx: 1 },
+  '广东': { landmark: '广州塔小蛮腰 · 开平碉楼', craft: '广彩广绣 · 佛山剪纸', score: 964, tier: 5, cIdx: 0 },
+  '广西': { landmark: '桂林象鼻山 · 漓江竹筏', craft: '壮锦织艺 · 钦州坭兴陶', score: 836, tier: 3, cIdx: 2 },
+  '海南': { landmark: '天涯椰林 · 蜈支洲碧湾', craft: '黎族织锦 · 海南椰雕', score: 848, tier: 3, cIdx: 3 },
+  '重庆': { landmark: '洪崖洞吊脚楼 · 巫峡', craft: '荣昌陶器 · 梁平木版年画', score: 912, tier: 4, cIdx: 1 },
+  '四川': { landmark: '萌态大熊猫 · 三星堆青铜', craft: '蜀锦竹编 · 成都漆艺', score: 968, tier: 5, cIdx: 2 },
+  '贵州': { landmark: '黄果树飞瀑 · 西江苗寨', craft: '苗族银饰 · 丹寨蜡染', score: 829, tier: 3, cIdx: 4 },
+  '云南': { landmark: '玉龙雪山 · 丽江古镇', craft: '建水紫陶 · 彝族刺绣', score: 904, tier: 4, cIdx: 3 },
+  '西藏': { landmark: '珠穆朗玛峰 · 布达拉宫', craft: '藏族唐卡 · 藏香氆氇', score: 926, tier: 5, cIdx: 4 },
+  '陕西': { landmark: '大雁塔 · 秦始皇兵马俑', craft: '陕北窗花 · 华县皮影', score: 932, tier: 4, cIdx: 1 },
+  '甘肃': { landmark: '莫高窟飞天 · 七彩丹霞', craft: '庆阳香包 · 敦煌彩塑', score: 814, tier: 3, cIdx: 0 },
+  '青海': { landmark: '青海湖碧波 · 塔尔寺', craft: '热贡唐卡 · 堆绣艺塑', score: 758, tier: 2, cIdx: 3 },
+  '宁夏': { landmark: '沙坡头大漠 · 西夏王陵', craft: '贺兰石砚 · 剪纸刺绣', score: 716, tier: 2, cIdx: 4 },
+  '新疆': { landmark: '天山雪峰 · 丝路毡房', craft: '艾德莱斯绸 · 维吾尔花帽', score: 856, tier: 4, cIdx: 1 },
+  '台湾': { landmark: '日月潭风光 · 台北地标', craft: '莺歌陶瓷 · 传统交趾陶', score: 882, tier: 4, cIdx: 2 },
+  '香港': { landmark: '维多利亚港 · 太平山顶', craft: '港式花牌 · 广彩瓷绘', score: 918, tier: 4, cIdx: 3 },
+  '澳门': { landmark: '大三巴牌坊 · 妈阁庙', craft: '葡式青花瓷砖 · 广式木雕', score: 862, tier: 3, cIdx: 4 },
+};
+
+const LANDMARK_SPECS = [
+  { id: 'bj', province: '北京', chip: '北京·长城', kind: 'greatwall', ll: [116.40, 40.12], scale: 1.02 },
+  { id: 'sc', province: '四川', chip: '四川·熊猫', kind: 'panda', ll: [103.65, 30.72], scale: 1.06 },
+  { id: 'sh', province: '上海', chip: '上海·明珠', kind: 'pearl', ll: [121.48, 31.22], scale: 1.02 },
+  { id: 'xz', province: '西藏', chip: '西藏·雪峰', kind: 'everest', ll: [88.90, 30.55], scale: 1.15 },
+  { id: 'zj', province: '浙江', chip: '浙江·宝塔', kind: 'pagoda', ll: [120.15, 29.55], scale: 0.96 },
+  { id: 'hi', province: '海南', chip: '海南·椰林', kind: 'palm', ll: [109.75, 19.22], scale: 0.95 },
+  { id: 'sn', province: '陕西', chip: '陕西·雁塔', kind: 'wildgoose', ll: [108.94, 34.45], scale: 0.96 },
+  { id: 'gd', province: '广东', chip: '广东·蛮腰', kind: 'canton', ll: [113.45, 23.35], scale: 0.98 },
+  { id: 'hlj', province: '黑龙江', chip: '黑河·冰穹', kind: 'ice', ll: [127.65, 47.45], scale: 1.04 },
+  { id: 'xj', province: '新疆', chip: '新疆·毡房', kind: 'yurt', ll: [85.80, 41.95], scale: 1.08 },
+];
+
+const QUICK_CHIPS = LANDMARK_SPECS.slice(0, 6);
+
+function getProvinceMeta(name, adcode) {
+  const short = normName(name);
+  if (PROVINCE_META[short]) {
+    return { short, ...PROVINCE_META[short] };
+  }
+  const r = mulberry32(hashStr(String(adcode || name)) ^ CONFIG.seed);
+  const score = Math.round(620 + r() * 340);
+  const tier = Math.min(5, Math.max(1, Math.ceil(((score - 600) / 390) * 5)));
+  return {
+    short: short || String(name || '区域'),
+    landmark: '地域风物微缩地标',
+    craft: '传统手作工艺',
+    score,
+    tier,
+    cIdx: Math.floor(r() * 5),
+  };
+}
+
+/* =============================================================================
+ * INLINED RECORDER (from snippets/recorder.js — PNG screenshot & WebM video)
+ * ===========================================================================*/
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = 'diorama-craft-map', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+  let mediaRecorder = null;
+  let chunks = [];
+  let startMs = 0;
+  let timer = null;
+
+  const stamp = () => {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${filename}-${stamp()}.png`;
+          a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    }
+    const stream = canvas.captureStream(fps);
+    const mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate });
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(timer); timer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250);
+    startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    timer = setInterval(() => {
+      if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000));
+    }, 500);
+    return true;
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    capturePNG,
+    startRecording,
+    stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
+}
+
+/* =============================================================================
+ * PROCEDURAL CRAFT TEXTURES (Cotton Paper, Walnut Wood, Polymer Clay, Frosted Glass)
+ * ===========================================================================*/
+const TEXTURES = {};
+
+function makeGradientBgTexture(c0, c1) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(256, 220, 40, 256, 256, 360);
+  grad.addColorStop(0, c0);
+  grad.addColorStop(1, c1);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function createCottonPaperTextures() {
+  const size = 512;
+  const colCanvas = document.createElement('canvas');
+  colCanvas.width = colCanvas.height = size;
+  const cg = colCanvas.getContext('2d');
+  cg.fillStyle = '#f8f5ee';
+  cg.fillRect(0, 0, size, size);
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = bumpCanvas.height = size;
+  const bg = bumpCanvas.getContext('2d');
+  bg.fillStyle = '#808080';
+  bg.fillRect(0, 0, size, size);
+
+  const rng = mulberry32(4109);
+  // Seamless toroidal paper pulp mottling (wrapped across 3x3 offsets → zero tile seams)
+  for (let i = 0; i < 55; i++) {
+    const x = rng() * size, y = rng() * size, r = 18 + rng() * 48;
+    const shade = rng() > 0.5 ? 'rgba(255,252,245,0.11)' : 'rgba(182,162,132,0.065)';
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const cx = x + ox, cy = y + oy;
+        if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+        const grd = cg.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grd.addColorStop(0, shade);
+        grd.addColorStop(1, 'rgba(0,0,0,0)');
+        cg.fillStyle = grd;
+        cg.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+    }
+  }
+  // Seamless fine cotton fibers (diffuse + bump)
+  for (let i = 0; i < 6400; i++) {
+    const x = rng() * size, y = rng() * size;
+    const len = 2 + rng() * 9;
+    const ang = rng() * Math.PI * 2;
+    const dx = Math.cos(ang) * len, dy = Math.sin(ang) * len;
+    const bright = rng() > 0.45;
+    cg.strokeStyle = bright ? `rgba(255,253,248,${0.08 + rng() * 0.13})` : `rgba(145,124,96,${0.04 + rng() * 0.07})`;
+    cg.lineWidth = 0.6 + rng() * 0.55;
+    const bv = bright ? Math.floor(136 + rng() * 30) : Math.floor(98 + rng() * 26);
+    bg.strokeStyle = `rgb(${bv},${bv},${bv})`;
+    bg.lineWidth = 0.8;
+    for (const [ox, oy] of [[0, 0], [size, 0], [-size, 0], [0, size], [0, -size]]) {
+      const sx = x + ox, sy = y + oy;
+      if (sx < -12 || sx > size + 12 || sy < -12 || sy > size + 12) continue;
+      cg.beginPath(); cg.moveTo(sx, sy); cg.lineTo(sx + dx, sy + dy); cg.stroke();
+      bg.beginPath(); bg.moveTo(sx, sy); bg.lineTo(sx + dx, sy + dy); bg.stroke();
+    }
+  }
+
+  const map = new THREE.CanvasTexture(colCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(0.06, 0.06);
+
+  const bump = new THREE.CanvasTexture(bumpCanvas);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(0.06, 0.06);
+  return { map, bump };
+}
+
+function createBackboardPaperTexture() {
+  const w = 1024, h = 840;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const rad = g.createRadialGradient(w * 0.48, h * 0.45, 60, w * 0.5, h * 0.5, w * 0.68);
+  rad.addColorStop(0, '#faf5ea');
+  rad.addColorStop(0.72, '#f4ecdc');
+  rad.addColorStop(1, '#e7dac2');
+  g.fillStyle = rad;
+  g.fillRect(0, 0, w, h);
+
+  const rng = mulberry32(9021);
+  for (let i = 0; i < 12000; i++) {
+    const x = rng() * w, y = rng() * h;
+    g.fillStyle = rng() > 0.5 ? `rgba(255,252,245,${rng() * 0.16})` : `rgba(148,122,88,${rng() * 0.07})`;
+    g.fillRect(x, y, 1 + rng() * 3, 1);
+  }
+
+  // Subtle archival cartographic grid & neatline border
+  g.strokeStyle = 'rgba(150, 122, 86, 0.14)';
+  g.lineWidth = 1;
+  for (let x = 96; x < w; x += 96) {
+    g.beginPath(); g.moveTo(x, 34); g.lineTo(x, h - 34); g.stroke();
+  }
+  for (let y = 96; y < h; y += 96) {
+    g.beginPath(); g.moveTo(34, y); g.lineTo(w - 34, y); g.stroke();
+  }
+  g.strokeStyle = 'rgba(166, 126, 72, 0.34)';
+  g.lineWidth = 2;
+  g.strokeRect(28, 28, w - 56, h - 56);
+  g.strokeStyle = 'rgba(166, 126, 72, 0.18)';
+  g.lineWidth = 1;
+  g.strokeRect(36, 36, w - 72, h - 72);
+
+  // Delicate compass emblem & red museum paper-craft seal in clear lower-left inner margin
+  const cx = 198, cy = h - 134, cr = 34;
+  g.save();
+  g.translate(cx, cy);
+  g.strokeStyle = 'rgba(154, 114, 68, 0.38)';
+  g.lineWidth = 1.3;
+  g.beginPath(); g.arc(0, 0, cr, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(0, 0, cr * 0.72, 0, Math.PI * 2); g.stroke();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const len = i % 2 === 0 ? cr * 0.95 : cr * 0.56;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * len, Math.sin(a) * len); g.stroke();
+  }
+  g.fillStyle = 'rgba(194, 66, 45, 0.64)';
+  g.beginPath(); g.moveTo(0, -cr * 0.92); g.lineTo(5, 0); g.lineTo(-5, 0); g.closePath(); g.fill();
+  g.restore();
+
+  // Traditional red museum paper-craft seal stamp beside compass (always unobscured)
+  g.save();
+  g.translate(274, h - 134);
+  g.strokeStyle = 'rgba(186, 56, 38, 0.62)';
+  g.lineWidth = 2.4;
+  g.strokeRect(-22, -22, 44, 44);
+  g.fillStyle = 'rgba(186, 56, 38, 0.66)';
+  g.font = 'bold 16px "Songti SC","Noto Serif SC",serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('纸艺', 0, -9);
+  g.fillText('山河', 0, 10);
+  g.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createWalnutTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5f3f29';
+  g.fillRect(0, 0, 512, 512);
+  const rng = mulberry32(3141);
+  for (let i = 0; i < 180; i++) {
+    const y = rng() * 512;
+    g.strokeStyle = rng() > 0.5 ? `rgba(42,24,12,${0.12 + rng() * 0.16})` : `rgba(128,88,56,${0.10 + rng() * 0.12})`;
+    g.lineWidth = 1 + rng() * 4;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.bezierCurveTo(170, y + (rng() - 0.5) * 14, 340, y + (rng() - 0.5) * 14, 512, y + (rng() - 0.5) * 8);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function createClayTextures() {
+  const size = 512;
+  const col = document.createElement('canvas');
+  col.width = col.height = size;
+  const cg = col.getContext('2d');
+  cg.fillStyle = '#ffffff';
+  cg.fillRect(0, 0, size, size);
+
+  const bump = document.createElement('canvas');
+  bump.width = bump.height = size;
+  const bg = bump.getContext('2d');
+  bg.fillStyle = '#808080';
+  bg.fillRect(0, 0, size, size);
+
+  const rng = mulberry32(7788);
+  // Seamless toroidal thumbprint / kneading undulations
+  for (let i = 0; i < 110; i++) {
+    const x = rng() * size, y = rng() * size, r = 10 + rng() * 32;
+    const hi = rng() > 0.5;
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const cx = x + ox, cy = y + oy;
+        if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+        const grd = bg.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grd.addColorStop(0, hi ? 'rgba(176,176,176,0.26)' : 'rgba(84,84,84,0.26)');
+        grd.addColorStop(1, 'rgba(128,128,128,0)');
+        bg.fillStyle = grd;
+        bg.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+    }
+  }
+  // Organic ceramic/clay mineral speckles
+  for (let i = 0; i < 2400; i++) {
+    const x = rng() * size, y = rng() * size, rad = 0.6 + rng() * 1.4;
+    cg.fillStyle = rng() > 0.35 ? `rgba(110,82,64,${0.04 + rng() * 0.08})` : `rgba(255,250,242,${0.08 + rng() * 0.14})`;
+    cg.beginPath(); cg.arc(x, y, rad, 0, Math.PI * 2); cg.fill();
+
+    const bv = rng() > 0.5 ? 156 : 102;
+    bg.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
+    bg.beginPath(); bg.arc(x, y, rad * 1.2, 0, Math.PI * 2); bg.fill();
+  }
+
+  const map = new THREE.CanvasTexture(col);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(0.055, 0.055);
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(0.055, 0.055);
+  return { map, bumpMap };
+}
+
+function createFrostedRoughnessTexture() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  const rng = mulberry32(5521);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.floor(175 + (rng() - 0.5) * 44);
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(0.18, 0.18);
+  return tex;
+}
+
+/* =============================================================================
+ * SCENE — Renderer, Camera, Controls, Lights, PMREM Environment, Safe Bloom
+ * ===========================================================================*/
+const stageEl = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.shadowMap.enabled = true;
+// r187: Use PCFShadowMap + light.shadow.radius (PCFSoftShadowMap is deprecated since r186)
+renderer.shadowMap.type = THREE.PCFShadowMap;
+stageEl.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.5, 900);
+camera.position.set(...CONFIG.camHomePos);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(...CONFIG.camHomeTarget);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.maxPolarAngle = Math.PI * 0.46;
+controls.minPolarAngle = 0.14;
+controls.minDistance = 24;
+controls.maxDistance = 195;
+controls.autoRotate = false;
+controls.autoRotateSpeed = 0.42;
+controls.update();
+
+// Studio lighting rig
+const hemiLight = new THREE.HemisphereLight('#fffaf0', '#c8b397', 1.32);
+scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight('#fff1d8', 2.45);
+keyLight.position.set(-52, 86, 44);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+Object.assign(keyLight.shadow.camera, { left: -72, right: 72, top: 68, bottom: -68, near: 12, far: 250 });
+keyLight.shadow.bias = -0.0004;
+keyLight.shadow.normalBias = 0.055;
+keyLight.shadow.radius = 4.0;
+scene.add(keyLight);
+
+const rimLight = new THREE.DirectionalLight('#e6eff5', 0.55);
+rimLight.position.set(56, 42, -52);
+scene.add(rimLight);
+
+const accentLight = new THREE.DirectionalLight('#ffe6c4', 0.25);
+accentLight.position.set(0, 36, 58);
+scene.add(accentLight);
+
+// PMREM Studio RoomEnvironment for Frosted Crystal specular reflections
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+const crystalEnvRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+const crystalEnvTex = crystalEnvRT.texture;
+pmremGenerator.dispose();
+
+// Metal-Safe Post-Processing: default EffectComposer (NO HalfFloatType / MSAA)
+// Bypassed directly via renderer.render(scene, camera) whenever bloom is disabled!
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.44, 0.78);
+const outputPass = new OutputPass();
+composer.addPass(renderPass);
+composer.addPass(bloomPass);
+composer.addPass(outputPass);
+
+let useBloomComposer = false;
+
+// Init procedural textures once
+TEXTURES.paper = createCottonPaperTextures();
+TEXTURES.backboard = createBackboardPaperTexture();
+TEXTURES.walnut = createWalnutTexture();
+TEXTURES.clay = createClayTextures();
+TEXTURES.frostRough = createFrostedRoughnessTexture();
+TEXTURES.bgMap = {
+  papercut: makeGradientBgTexture(...CRAFT_MODES.papercut.bgGradient),
+  clay: makeGradientBgTexture(...CRAFT_MODES.clay.bgGradient),
+  crystal: makeGradientBgTexture(...CRAFT_MODES.crystal.bgGradient),
+};
+
+const SHADER_UNIFORMS = {
+  uTime: { value: 0 },
+};
+
+/* =============================================================================
+ * LAYERS — Stage Diorama, Provinces (3 Craft Builders), Nine-Dash, 10 Mini Props
+ * ===========================================================================*/
+let currentGeoJSON = null;
+let isChinaGeo = true;
+let activeProj = null;
+let dioramaRoot = new THREE.Group();
+scene.add(dioramaRoot);
+
+let stageGroup = null;
+let provincesGroup = null;
+let landmarksGroup = null;
+let jdGroup = null;
+let cloudsGroup = null;
+
+let regions = [];
+let pickMeshes = [];
+let animatedClouds = [];
+let animatedProps = [];
+
+let showProps = true;
+let shadowsEnabled = true;
+let autoRotateOn = false;
+let hoveredRegion = null;
+let selectedRegion = null;
+let camTween = null;
+
+function disposeGroup(group) {
+  if (!group) return;
+  group.traverse(obj => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || m.userData?.shared) continue;
+        m.dispose();
+      }
+    }
+  });
+  group.removeFromParent();
+}
+
+function eachCoord(geom, fn) {
+  if (!geom) return;
+  const walk = c => (typeof c[0] === 'number' ? fn(c) : c.forEach(walk));
+  if (geom.type === 'GeometryCollection') geom.geometries.forEach(g => eachCoord(g, fn));
+  else walk(geom.coordinates);
+}
+
+function makeProjection(fc) {
+  const hasChinaAdcode = fc.features.some(f => Number(f?.properties?.adcode) === 110000 || Number(f?.properties?.adcode) === 440000);
+  isChinaGeo = hasChinaAdcode;
+  if (hasChinaAdcode) {
+    return geoMercator().center(CONFIG.chinaCenter).scale(CONFIG.chinaScale).translate([0, 0]);
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const f of fc.features) {
+    if (isJDFeature(f)) continue;
+    eachCoord(f.geometry, ([x, y]) => {
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    });
+  }
+  const p = geoMercator().center([(x0 + x1) / 2, (y0 + y1) / 2]).scale(1).translate([0, 0]);
+  const a = p([x0, y1]), b = p([x1, y0]);
+  const spanX = Math.max(Math.abs(b[0] - a[0]), 1e-4);
+  const spanY = Math.max(Math.abs(b[1] - a[1]), 1e-4);
+  const s = Math.min(CONFIG.fitSize / spanX, (CONFIG.fitSize * 0.78) / spanY);
+  return p.scale(s);
+}
+
+function projectRing(ring, proj, minDist = 0.04) {
+  const out = [];
+  for (const c of ring) {
+    const p = proj(c);
+    if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    const prev = out[out.length - 1];
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= minDist) {
+      out.push(p);
+    }
+  }
+  if (out.length > 2) {
+    const a = out[0], b = out[out.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < minDist) out.pop();
+  }
+  return out;
+}
+
+function ringBoundsAndArea(pts) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, area2 = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    if (a[0] < x0) x0 = a[0]; if (a[0] > x1) x1 = a[0];
+    if (a[1] < y0) y0 = a[1]; if (a[1] > y1) y1 = a[1];
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  return { w: x1 - x0, h: y1 - y0, area: Math.abs(area2) * 0.5 };
+}
+
+function pushRingSegments(segs, pts, y, closed = true) {
+  const n = pts.length;
+  if (n < 2) return;
+  const m = closed ? n : n - 1;
+  for (let i = 0; i < m; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    segs.push(a[0], y, a[1], b[0], y, b[1]);
+  }
+}
+
+function chaikinSmooth(pts) {
+  if (pts.length < 4) return pts;
+  const out = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+    out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+  }
+  return out;
+}
+
+/* ---------- Craft Stage Builders ---------- */
+function buildStage(modeKey) {
+  const g = new THREE.Group();
+  const W = 104, D = 84;
+  const cx = 0, cz = 2.4;
+
+  if (modeKey === 'papercut') {
+    // Backboard art paper
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(W, 1.4, D),
+      [
+        new THREE.MeshStandardMaterial({ color: '#e6d8be', roughness: 0.94 }),
+        new THREE.MeshStandardMaterial({ color: '#e6d8be', roughness: 0.94 }),
+        new THREE.MeshStandardMaterial({ map: TEXTURES.backboard, bumpMap: TEXTURES.paper.bump, bumpScale: 0.03, roughness: 0.92 }),
+        new THREE.MeshStandardMaterial({ color: '#d8c5a4', roughness: 0.95 }),
+        new THREE.MeshStandardMaterial({ color: '#e6d8be', roughness: 0.94 }),
+        new THREE.MeshStandardMaterial({ color: '#e6d8be', roughness: 0.94 }),
+      ]
+    );
+    board.position.set(cx, -0.7, cz);
+    board.receiveShadow = true;
+    g.add(board);
+
+    // Delicate concentric stepped paper-cut ocean wave arcs nestled cleanly inside SE corner
+    if (isChinaGeo) {
+      const waveColors = ['#efe8da', '#e6e5da', '#dbe0d7'];
+      const cornerX = cx + W / 2 - 1.7;
+      const cornerZ = cz + D / 2 - 1.7;
+      const radii = [[34, 24], [25, 17.5], [16.5, 11.5]];
+      for (let wi = 0; wi < radii.length; wi++) {
+        const [rx, rz] = radii[wi];
+        const rib = new THREE.Shape();
+        // Shape Y maps to -Z after rotateX(-PI/2)
+        const syCorner = -cornerZ;
+        rib.moveTo(cornerX - rx, syCorner);
+        const steps = 28;
+        for (let k = 0; k <= steps; k++) {
+          const ang = Math.PI - (k / steps) * (Math.PI / 2);
+          const wx = cornerX + Math.cos(ang) * rx;
+          const wy = syCorner + Math.sin(ang) * rz;
+          rib.lineTo(wx, wy);
+        }
+        rib.lineTo(cornerX, syCorner);
+        rib.closePath();
+
+        const wGeo = new THREE.ExtrudeGeometry(rib, { depth: 0.14, bevelEnabled: false, curveSegments: 1 });
+        wGeo.rotateX(-Math.PI / 2);
+        const wMat = new THREE.MeshStandardMaterial({
+          color: waveColors[wi],
+          map: TEXTURES.paper.map,
+          bumpMap: TEXTURES.paper.bump,
+          bumpScale: 0.03,
+          roughness: 0.93,
+        });
+        const wEdgeMat = new THREE.MeshStandardMaterial({ color: '#f8f3e9', roughness: 0.95 });
+        const wMesh = new THREE.Mesh(wGeo, [wMat, wEdgeMat]);
+        wMesh.position.y = wi * 0.14 + 0.01;
+        wMesh.castShadow = true;
+        wMesh.receiveShadow = true;
+        g.add(wMesh);
+      }
+    }
+
+    // 3D Museum Shadow-Box Frame (Inner cream mat lip + antique brass fillet + outer walnut rail)
+    const frameH = 4.4;
+    const frameThick = 3.0;
+    const walnutMat = new THREE.MeshStandardMaterial({ map: TEXTURES.walnut, roughness: 0.68, metalness: 0.04 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#c89a50', roughness: 0.38, metalness: 0.65 });
+    const matLipMat = new THREE.MeshStandardMaterial({ color: '#f2eadb', roughness: 0.92 });
+
+    const rails = [
+      [W + frameThick * 2, frameH, frameThick, cx, frameH / 2 - 1.35, cz - D / 2 - frameThick / 2],
+      [W + frameThick * 2, frameH, frameThick, cx, frameH / 2 - 1.35, cz + D / 2 + frameThick / 2],
+      [frameThick, frameH, D, cx - W / 2 - frameThick / 2, frameH / 2 - 1.35, cz],
+      [frameThick, frameH, D, cx + W / 2 + frameThick / 2, frameH / 2 - 1.35, cz],
+    ];
+    for (const [rw, rh, rd, rx, ry, rz] of rails) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), walnutMat);
+      m.position.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+
+    // Inner antique brass trim fillet
+    const ft = 0.40, fh = 2.45;
+    const fillets = [
+      [W + ft * 2, fh, ft, cx, fh / 2 - 0.5, cz - D / 2 - ft / 2 + 0.12],
+      [W + ft * 2, fh, ft, cx, fh / 2 - 0.5, cz + D / 2 + ft / 2 - 0.12],
+      [ft, fh, D, cx - W / 2 - ft / 2 + 0.12, fh / 2 - 0.5, cz],
+      [ft, fh, D, cx + W / 2 + ft / 2 - 0.12, fh / 2 - 0.5, cz],
+    ];
+    for (const [rw, rh, rd, rx, ry, rz] of fillets) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), brassMat);
+      m.position.set(rx, ry, rz);
+      m.receiveShadow = true;
+      g.add(m);
+    }
+
+    // Inner recessed paper mat step
+    const mt = 1.5, mh = 0.52;
+    const mats = [
+      [W, mh, mt, cx, mh / 2, cz - D / 2 + mt / 2],
+      [W, mh, mt, cx, mh / 2, cz + D / 2 - mt / 2],
+      [mt, mh, D - mt * 2, cx - W / 2 + mt / 2, mh / 2, cz],
+      [mt, mh, D - mt * 2, cx + W / 2 - mt / 2, mh / 2, cz],
+    ];
+    for (const [rw, rh, rd, rx, ry, rz] of mats) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, rd), matLipMat);
+      m.position.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+
+    // Subtle gallery table shadow-catcher under shadow-box
+    const desk = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 420),
+      new THREE.ShadowMaterial({ opacity: 0.18, color: '#47301a' })
+    );
+    desk.rotation.x = -Math.PI / 2;
+    desk.position.y = -1.42;
+    desk.receiveShadow = true;
+    g.add(desk);
+  } else if (modeKey === 'clay') {
+    // Rounded sculpted ceramic/birch diorama craft tray
+    const trayShape = new THREE.Shape();
+    const hw = 55.5, hd = 45.5, rr = 8.5;
+    trayShape.moveTo(-hw + rr, -hd);
+    trayShape.lineTo(hw - rr, -hd);
+    trayShape.quadraticCurveTo(hw, -hd, hw, -hd + rr);
+    trayShape.lineTo(hw, hd - rr);
+    trayShape.quadraticCurveTo(hw, hd, hw - rr, hd);
+    trayShape.lineTo(-hw + rr, hd);
+    trayShape.quadraticCurveTo(-hw, hd, -hw, hd - rr);
+    trayShape.lineTo(-hw, -hd + rr);
+    trayShape.quadraticCurveTo(-hw, -hd, -hw + rr, -hd);
+
+    const trayGeo = new THREE.ExtrudeGeometry(trayShape, {
+      depth: 2.2, bevelEnabled: true, bevelThickness: 0.85, bevelSize: 0.85, bevelSegments: 5, curveSegments: 14,
+    });
+    trayGeo.rotateX(-Math.PI / 2);
+    const trayMat = new THREE.MeshStandardMaterial({
+      color: '#ebd7be',
+      map: TEXTURES.clay.map,
+      bumpMap: TEXTURES.clay.bumpMap,
+      bumpScale: 0.08,
+      roughness: 0.88,
+    });
+    const tray = new THREE.Mesh(trayGeo, trayMat);
+    tray.position.set(cx, -3.1, cz);
+    tray.castShadow = true;
+    tray.receiveShadow = true;
+    g.add(tray);
+
+    // Soft pastel sea-foam clay mat top
+    const seaShape = new THREE.Shape();
+    const shw = 52.2, shd = 42.2, srr = 6.8;
+    seaShape.moveTo(-shw + srr, -shd);
+    seaShape.lineTo(shw - srr, -shd);
+    seaShape.quadraticCurveTo(shw, -shd, shw, -shd + srr);
+    seaShape.lineTo(shw, shd - srr);
+    seaShape.quadraticCurveTo(shw, shd, shw - srr, shd);
+    seaShape.lineTo(-shw + srr, shd);
+    seaShape.quadraticCurveTo(-shw, shd, -shw, shd - srr);
+    seaShape.lineTo(-shw, -shd + srr);
+    seaShape.quadraticCurveTo(-shw, -shd, -shw + srr, -shd);
+
+    const seaGeo = new THREE.ExtrudeGeometry(seaShape, {
+      depth: 0.45, bevelEnabled: true, bevelThickness: 0.16, bevelSize: 0.18, bevelSegments: 3, curveSegments: 12,
+    });
+    seaGeo.rotateX(-Math.PI / 2);
+    const seaMat = new THREE.MeshStandardMaterial({
+      color: '#d9eae9',
+      map: TEXTURES.clay.map,
+      bumpMap: TEXTURES.clay.bumpMap,
+      bumpScale: 0.05,
+      roughness: 0.86,
+    });
+    const sea = new THREE.Mesh(seaGeo, seaMat);
+    sea.position.set(cx, -0.58, cz);
+    sea.receiveShadow = true;
+    g.add(sea);
+
+    // Adorable miniature polymer-clay sailboats gliding in East & South China Sea
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#e38068', roughness: 0.86 });
+    const sailMat = new THREE.MeshStandardMaterial({ color: '#fffbf2', roughness: 0.88 });
+    const mastMat = new THREE.MeshStandardMaterial({ color: '#a8764c', roughness: 0.90 });
+    const boats = [[34, 15, 0.35], [27, 31, -0.45], [40, 26, 0.15]];
+    for (const [bx, bz, rot] of boats) {
+      const bg = new THREE.Group();
+      const hull = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.3, 6, 10), hullMat);
+      hull.rotation.z = Math.PI / 2;
+      hull.scale.set(1, 1, 0.72);
+      hull.position.y = 0.25;
+      hull.castShadow = true;
+      bg.add(hull);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.75, 8), mastMat);
+      mast.position.y = 1.05;
+      mast.castShadow = true;
+      bg.add(mast);
+      const sail = new THREE.Mesh(new THREE.ConeGeometry(0.66, 1.35, 3), sailMat);
+      sail.position.set(0.18, 1.18, 0);
+      sail.scale.set(0.22, 1.0, 1.0);
+      sail.castShadow = true;
+      bg.add(sail);
+      bg.position.set(bx, 0.02, bz);
+      bg.rotation.y = rot;
+      g.add(bg);
+    }
+
+    // Soft floating polymer clay clouds around the perimeter
+    animatedClouds = [];
+    cloudsGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: '#fffcf7',
+      bumpMap: TEXTURES.clay.bumpMap,
+      bumpScale: 0.06,
+      roughness: 0.90,
+    });
+    const cloudSpots = [
+      [-43, 11.2, -23, 1.12],
+      [41, 11.8, -24, 1.02],
+      [-44, 9.6, 21, 0.95],
+      [43, 10.4, 24, 1.08],
+      [4, 12.6, -33, 0.86],
+    ];
+    cloudSpots.forEach(([x, y, z, sc], idx) => {
+      const cg = new THREE.Group();
+      const puffs = [[0, 0, 0, 2.2], [-1.9, -0.35, 0.2, 1.55], [1.9, -0.3, -0.1, 1.65], [0.7, 0.7, 0.4, 1.4], [-0.8, 0.55, -0.3, 1.3]];
+      for (const [px, py, pz, pr] of puffs) {
+        const s = new THREE.Mesh(new THREE.SphereGeometry(pr, 16, 12), cloudMat);
+        s.position.set(px, py, pz);
+        s.scale.y = 0.78;
+        s.castShadow = true;
+        cg.add(s);
+      }
+      cg.position.set(x, y, z);
+      cg.scale.setScalar(sc);
+      cloudsGroup.add(cg);
+      animatedClouds.push({ group: cg, baseX: x, baseY: y, phase: idx * 1.3 });
+    });
+    g.add(cloudsGroup);
+
+    // Soft studio tabletop shadow catcher
+    const desk = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 420),
+      new THREE.ShadowMaterial({ opacity: 0.12, color: '#6b4e38' })
+    );
+    desk.rotation.x = -Math.PI / 2;
+    desk.position.y = -3.95;
+    desk.receiveShadow = true;
+    g.add(desk);
+  } else {
+    // Crystal mode: Dark obsidian-indigo reflective museum plinth + Metal-safe caustic refraction shader
+    const PW = 108, PD = 88;
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(PW, 2.8, PD),
+      new THREE.MeshPhysicalMaterial({
+        color: '#060a16',
+        roughness: 0.34,
+        metalness: 0.42,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.26,
+        envMapIntensity: 0.24,
+      })
+    );
+    plinth.position.set(cx, -2.05, cz);
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    // Luminous thin crystal rim framing the obsidian plinth
+    const hw = PW / 2 + 0.06, hd = PD / 2 + 0.06, ry = -0.62;
+    const rimPts = [
+      cx - hw, ry, cz - hd, cx + hw, ry, cz - hd,
+      cx + hw, ry, cz - hd, cx + hw, ry, cz + hd,
+      cx + hw, ry, cz + hd, cx - hw, ry, cz + hd,
+      cx - hw, ry, cz + hd, cx - hw, ry, cz - hd,
+    ];
+    const rimGeo = new LineSegmentsGeometry().setPositions(rimPts);
+    const rimLine = new LineSegments2(rimGeo, new LineMaterial({
+      color: '#46c6ef', linewidth: 1.5, transparent: true, opacity: 0.58,
+    }));
+    g.add(rimLine);
+
+    // Metal-Safe Caustic Refraction Light Plane beneath floating crystal prisms
+    // (Strict Metal safety: NO pow(<=0, y), NO raw fwidth(), NO atan(0,0))
+    const causticMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: SHADER_UNIFORMS.uTime,
+        uCyan: { value: new THREE.Color('#2bb8e8') },
+        uViolet: { value: new THREE.Color('#7c6be8') },
+        uRose: { value: new THREE.Color('#c85a98') },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform vec3 uCyan, uViolet, uRose;
+
+        float waveField(vec2 p, float t) {
+          float w1 = sin(p.x * 3.1 + t * 0.65 + sin(p.y * 2.4 - t * 0.45));
+          float w2 = cos(p.y * 3.7 - t * 0.55 + cos(p.x * 2.8 + t * 0.35));
+          float w3 = sin((p.x + p.y) * 2.2 + t * 0.40);
+          return (w1 + w2 + w3) * 0.3333;
+        }
+
+        void main() {
+          vec2 q = (vUv - 0.5) * 2.0;
+          float r = length(q * vec2(0.95, 1.12));
+          float radial = 1.0 - smoothstep(0.18, 0.96, r);
+          float f1 = waveField(q * 3.6, uTime);
+          float f2 = waveField(q * 5.2 + vec2(1.7, -1.2), -uTime * 0.8);
+          float ridge = clamp(1.0 - abs(f1 + f2 * 0.65) * 2.2, 0.0, 1.0);
+          float caustic = ridge * ridge * ridge;
+
+          // Subtle architectural grid lines (anti-aliased without fwidth division risk)
+          vec2 g = abs(fract(vUv * vec2(18.0, 14.0) - 0.5) - 0.5);
+          float gridLine = (1.0 - smoothstep(0.0, 0.022, min(g.x, g.y))) * 0.12;
+
+          vec3 col = mix(uCyan, uViolet, smoothstep(-0.6, 0.7, q.x - q.y * 0.35));
+          col = mix(col, uRose, smoothstep(0.25, 0.95, -q.x * 0.5 + q.y * 0.5) * 0.38);
+          float glow = (radial * 0.14 + caustic * radial * 0.38 + gridLine * radial);
+          gl_FragColor = vec4(col * glow, clamp(glow, 0.0, 0.75));
+        }
+      `,
+    });
+    const causticPlane = new THREE.Mesh(new THREE.PlaneGeometry(PW - 2, PD - 2), causticMat);
+    causticPlane.rotation.x = -Math.PI / 2;
+    causticPlane.position.set(cx, -0.60, cz);
+    g.add(causticPlane);
+  }
+
+  return g;
+}
+
+/* ---------- Province Craft Geometry & Material Builders ---------- */
+function buildRegionForMode(feature, proj, modeKey) {
+  const mode = CRAFT_MODES[modeKey];
+  const props = feature.properties || {};
+  const meta = getProvinceMeta(props.name, props.adcode);
+  const swatch = mode.palette[meta.cIdx % mode.palette.length];
+  const geom = feature.geometry;
+  const polys = geom?.type === 'Polygon' ? [geom.coordinates] : geom?.type === 'MultiPolygon' ? geom.coordinates : [];
+  if (!polys.length) return null;
+
+  // Sort polygons largest-first so tiny South China Sea reef specks never extrude as tall pillars
+  const preparedPolys = [];
+  for (const poly of polys) {
+    const fineOuter = projectRing(poly[0], proj, 0.03);
+    if (fineOuter.length < 3) continue;
+    const stats = ringBoundsAndArea(fineOuter);
+    preparedPolys.push({ poly, fineOuter, stats });
+  }
+  preparedPolys.sort((a, b) => b.stats.area - a.stats.area);
+
+  const shapes = [];
+  const mainShapes = [];
+  const tinyShapes = [];
+  const borderRings = [];
+
+  for (let pi = 0; pi < preparedPolys.length; pi++) {
+    const { poly, fineOuter, stats } = preparedPolys[pi];
+    // Preserve every province/SAR main land (pi === 0), skip stray micro-reef specks in MultiPolygons
+    if (pi > 0 && stats.area < 0.16) continue;
+
+    let outer = fineOuter;
+    let holes = [];
+    if (modeKey === 'clay' && stats.area > 0.75) {
+      const simplified = projectRing(poly[0], proj, 0.36);
+      outer = simplified.length >= 4 ? chaikinSmooth(simplified) : fineOuter;
+      for (let i = 1; i < poly.length; i++) {
+        const hr = projectRing(poly[i], proj, 0.30);
+        if (hr.length >= 3) holes.push(hr);
+      }
+    } else {
+      const step = stats.area > 0.35 ? 0.06 : 0.025;
+      const projOuter = projectRing(poly[0], proj, step);
+      outer = projOuter.length >= 3 ? projOuter : fineOuter;
+      for (let i = 1; i < poly.length; i++) {
+        const hr = projectRing(poly[i], proj, step);
+        if (hr.length >= 3) holes.push(hr);
+      }
+    }
+
+    const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, -y)));
+    for (const h of holes) {
+      shape.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, -y))));
+    }
+    shapes.push(shape);
+    if (Math.min(stats.w, stats.h) >= 1.35) mainShapes.push(shape);
+    else tinyShapes.push(shape);
+    borderRings.push(outer);
+    holes.forEach(h => borderRings.push(h));
+  }
+  if (!shapes.length) return null;
+
+  const group = new THREE.Group();
+  let topY = 1.0;
+  let pickMesh = null;
+  let mainMaterial = null;
+  let edgeMaterial = null;
+  let baseEmissive = new THREE.Color(0x000000);
+  let baseEmissiveIntensity = 0;
+
+  if (modeKey === 'papercut') {
+    // Stepped multi-layered paper plinths + dyed cotton-paper top wafer with crisp cut-paper core edge
+    const stepH = 0.56;
+    const waferH = 0.34;
+    const plinthH = 0.42 + (meta.tier - 1) * stepH;
+    topY = plinthH + waferH;
+
+    // Stacked cream foam-board / archival paper plinth beneath top sheet
+    const plinthGeo = new THREE.ExtrudeGeometry(shapes, { depth: plinthH, bevelEnabled: false, curveSegments: 1 });
+    plinthGeo.rotateX(-Math.PI / 2);
+    const plinthSideMat = new THREE.MeshStandardMaterial({
+      color: '#efe5d2',
+      roughness: 0.94,
+      metalness: 0.0,
+    });
+    const plinthMesh = new THREE.Mesh(plinthGeo, plinthSideMat);
+    plinthMesh.position.y = 0.02;
+    plinthMesh.castShadow = true;
+    plinthMesh.receiveShadow = true;
+    group.add(plinthMesh);
+
+    // Subtle horizontal paper-layer seam lines along stacked tiers
+    if (meta.tier >= 2) {
+      const seamSegs = [];
+      for (let t = 1; t < meta.tier; t++) {
+        const sy = 0.42 + (t - 1) * stepH;
+        for (const r of borderRings) pushRingSegments(seamSegs, r, sy, true);
+      }
+      if (seamSegs.length) {
+        const seamGeo = new LineSegmentsGeometry().setPositions(seamSegs);
+        const seamMat = new LineMaterial({ color: '#c4b195', linewidth: 0.9, transparent: true, opacity: 0.55 });
+        group.add(new LineSegments2(seamGeo, seamMat));
+      }
+    }
+
+    // Top dyed cotton-paper art sheet (top face dyed pigment, vertical cut edge warm paper core)
+    const topGeo = new THREE.ExtrudeGeometry(shapes, { depth: waferH, bevelEnabled: false, curveSegments: 1 });
+    topGeo.rotateX(-Math.PI / 2);
+    const paperTopMat = new THREE.MeshStandardMaterial({
+      color: swatch.hex,
+      map: TEXTURES.paper.map,
+      bumpMap: TEXTURES.paper.bump,
+      bumpScale: 0.06,
+      roughness: 0.91,
+      metalness: 0.0,
+      emissive: new THREE.Color('#000000'),
+      emissiveIntensity: 0,
+    });
+    const paperCutCoreMat = new THREE.MeshStandardMaterial({
+      color: '#f8f2e6',
+      roughness: 0.95,
+      metalness: 0.0,
+    });
+    pickMesh = new THREE.Mesh(topGeo, [paperTopMat, paperCutCoreMat]);
+    pickMesh.position.y = plinthH + 0.02;
+    pickMesh.castShadow = true;
+    pickMesh.receiveShadow = true;
+    group.add(pickMesh);
+    mainMaterial = paperTopMat;
+
+    // Delicate embossed antique-gold edge trim on top sheet
+    const segs = [];
+    for (const r of borderRings) pushRingSegments(segs, r, topY + 0.04, true);
+    if (segs.length) {
+      const lineGeo = new LineSegmentsGeometry().setPositions(segs);
+      edgeMaterial = new LineMaterial({ color: mode.edgeColor, linewidth: 1.35, transparent: true, opacity: 0.78 });
+      group.add(new LineSegments2(lineGeo, edgeMaterial));
+    }
+  } else if (modeKey === 'clay') {
+    // Chunky plump polymer-clay province cushion with safe adaptive beveling
+    const depth = 1.15 + (meta.tier - 1) * 0.42;
+    const bevelThick = 0.45;
+    topY = depth + bevelThick * 2 + 0.06;
+
+    const clayMat = new THREE.MeshStandardMaterial({
+      color: swatch.hex,
+      map: TEXTURES.clay.map,
+      bumpMap: TEXTURES.clay.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.91,
+      metalness: 0.0,
+      emissive: new THREE.Color('#000000'),
+      emissiveIntensity: 0,
+    });
+    mainMaterial = clayMat;
+
+    if (mainShapes.length) {
+      const mainGeo = new THREE.ExtrudeGeometry(mainShapes, {
+        depth,
+        bevelEnabled: true,
+        bevelThickness: bevelThick,
+        bevelSize: 0.30,
+        bevelSegments: 4,
+        curveSegments: 2,
+      });
+      mainGeo.rotateX(-Math.PI / 2);
+      mainGeo.computeVertexNormals();
+      pickMesh = new THREE.Mesh(mainGeo, clayMat);
+      pickMesh.position.y = bevelThick + 0.05;
+      pickMesh.castShadow = true;
+      pickMesh.receiveShadow = true;
+      group.add(pickMesh);
+    }
+    if (tinyShapes.length) {
+      const tinyGeo = new THREE.ExtrudeGeometry(tinyShapes, {
+        depth: depth * 0.85,
+        bevelEnabled: true,
+        bevelThickness: 0.22,
+        bevelSize: 0.08,
+        bevelSegments: 3,
+        curveSegments: 2,
+      });
+      tinyGeo.rotateX(-Math.PI / 2);
+      tinyGeo.computeVertexNormals();
+      const tinyMesh = new THREE.Mesh(tinyGeo, clayMat);
+      tinyMesh.position.y = 0.27;
+      tinyMesh.castShadow = true;
+      tinyMesh.receiveShadow = true;
+      group.add(tinyMesh);
+      if (!pickMesh) pickMesh = tinyMesh;
+    }
+
+    // Soft creamy outline seam nestled along clay top rim
+    const segs = [];
+    for (const r of borderRings) pushRingSegments(segs, r, topY + 0.03, true);
+    if (segs.length) {
+      const lineGeo = new LineSegmentsGeometry().setPositions(segs);
+      edgeMaterial = new LineMaterial({ color: mode.edgeColor, linewidth: 1.1, transparent: true, opacity: 0.42 });
+      group.add(new LineSegments2(lineGeo, edgeMaterial));
+    }
+  } else {
+    // Frosted Crystal Prisms: rich jewel-toned translucent glass + PMREM + crisp faceted edges
+    const depth = 1.45 + (meta.tier - 1) * 0.62;
+    const bevelThick = 0.22;
+    const floatY = 0.55;
+    topY = floatY + depth + bevelThick * 2;
+
+    baseEmissive = new THREE.Color(swatch.hex);
+    baseEmissiveIntensity = 0.09;
+
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: swatch.hex,
+      roughness: 0.26,
+      roughnessMap: TEXTURES.frostRough,
+      metalness: 0.10,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.20,
+      ior: 1.52,
+      reflectivity: 0.84,
+      transparent: true,
+      opacity: 0.83,
+      envMapIntensity: 0.56,
+      emissive: baseEmissive.clone(),
+      emissiveIntensity: baseEmissiveIntensity,
+    });
+    mainMaterial = crystalMat;
+
+    const buildCrystalMesh = (shps, bSize) => {
+      let geo = new THREE.ExtrudeGeometry(shps, {
+        depth,
+        bevelEnabled: true,
+        bevelThickness: bevelThick,
+        bevelSize: bSize,
+        bevelSegments: 1,
+        curveSegments: 1,
+      });
+      geo.rotateX(-Math.PI / 2);
+      // Guard toNonIndexed() so r187 never logs a redundant-conversion warning
+      if (geo.index) {
+        const nonIdx = geo.toNonIndexed();
+        geo.dispose();
+        geo = nonIdx;
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, crystalMat);
+      mesh.position.y = floatY + bevelThick;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+
+    if (mainShapes.length) {
+      pickMesh = buildCrystalMesh(mainShapes, 0.14);
+      group.add(pickMesh);
+    }
+    if (tinyShapes.length) {
+      const tiny = buildCrystalMesh(tinyShapes, 0.05);
+      group.add(tiny);
+      if (!pickMesh) pickMesh = tiny;
+    }
+
+    // Luminous top & base faceted specular crystal ridges
+    const topSegs = [], botSegs = [];
+    for (const r of borderRings) {
+      pushRingSegments(topSegs, r, topY + 0.03, true);
+      pushRingSegments(botSegs, r, floatY + 0.02, true);
+    }
+    if (topSegs.length) {
+      const topLineGeo = new LineSegmentsGeometry().setPositions(topSegs);
+      const edgeTint = new THREE.Color(swatch.hex).lerp(new THREE.Color('#c8f4ff'), 0.56);
+      edgeMaterial = new LineMaterial({ color: edgeTint, linewidth: 1.45, transparent: true, opacity: 0.86 });
+      group.add(new LineSegments2(topLineGeo, edgeMaterial));
+
+      const botLineGeo = new LineSegmentsGeometry().setPositions(botSegs);
+      const botMat = new LineMaterial({ color: swatch.hex, linewidth: 1.0, transparent: true, opacity: 0.42 });
+      group.add(new LineSegments2(botLineGeo, botMat));
+    }
+  }
+
+  const cLL = props.centroid || props.center;
+  let centroid;
+  if (cLL) {
+    const p = proj(cLL);
+    centroid = new THREE.Vector3(p[0], topY, p[1]);
+  } else {
+    const box = new THREE.Box3().setFromObject(group);
+    centroid = box.getCenter(new THREE.Vector3());
+    centroid.y = topY;
+  }
+
+  const region = {
+    name: props.name || meta.short,
+    short: meta.short,
+    adcode: props.adcode,
+    meta,
+    swatch,
+    topY,
+    centroid,
+    group,
+    pickMesh,
+    mainMaterial,
+    edgeMaterial,
+    baseEmissive,
+    baseEmissiveIntensity,
+    baseEdgeColor: edgeMaterial ? edgeMaterial.color.clone() : null,
+    // Smooth damped spring state for hover/focus lift
+    liftY: 0,
+    liftVel: 0,
+    targetLift: 0,
+  };
+
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.region = region;
+      pickMeshes.push(child);
+    }
+  });
+
+  return region;
+}
+
+/* ---------- Nine-Dash Line (100000_JD) Decorative Stitching Builder ---------- */
+function buildNineDash(jdFeatures, proj, modeKey) {
+  const g = new THREE.Group();
+  const mode = CRAFT_MODES[modeKey];
+  const y = modeKey === 'papercut' ? 0.50 : modeKey === 'clay' ? 0.16 : 0.25;
+  const segs = [];
+  // Keep nine-dash stitches framed neatly inside the stage backboard (compress deep south z smoothly)
+  const fitSouth = (p) => {
+    const z = p[1] > 30 ? 30 + (p[1] - 30) * 0.56 : p[1];
+    return [Math.max(-49, Math.min(49, p[0])), Math.max(-37, Math.min(41.5, z))];
+  };
+
+  for (const f of jdFeatures) {
+    const geom = f.geometry;
+    if (!geom) continue;
+    const addLine = (coords, closed) => {
+      const pts = projectRing(coords, proj, 0.05).map(fitSouth);
+      if (pts.length >= 2) pushRingSegments(segs, pts, y, closed);
+    };
+    if (geom.type === 'LineString') addLine(geom.coordinates, false);
+    else if (geom.type === 'MultiLineString') geom.coordinates.forEach(l => addLine(l, false));
+    else if (geom.type === 'Polygon') geom.coordinates.forEach(r => addLine(r, true));
+    else if (geom.type === 'MultiPolygon') geom.coordinates.forEach(p => p.forEach(r => addLine(r, true)));
+  }
+
+  if (segs.length) {
+    const geo = new LineSegmentsGeometry().setPositions(segs);
+    const mat = new LineMaterial({
+      color: mode.jdColor,
+      linewidth: modeKey === 'crystal' ? 1.8 : 1.7,
+      dashed: true,
+      dashSize: 1.3,
+      gapSize: 0.9,
+      transparent: true,
+      opacity: modeKey === 'crystal' ? 0.85 : 0.82,
+    });
+    const lines = new LineSegments2(geo, mat);
+    lines.computeLineDistances();
+    g.add(lines);
+  }
+  return g;
+}
+
+/* ---------- 10 Handcrafted Miniature 3D Cultural Landmarks ---------- */
+function makePropMat(modeKey, hex, opts = {}) {
+  if (modeKey === 'papercut') {
+    return new THREE.MeshStandardMaterial({
+      color: hex,
+      map: TEXTURES.paper.map,
+      roughness: 0.90,
+      metalness: opts.gold ? 0.25 : 0.0,
+      flatShading: true,
+    });
+  }
+  if (modeKey === 'clay') {
+    return new THREE.MeshStandardMaterial({
+      color: hex,
+      bumpMap: TEXTURES.clay.bumpMap,
+      bumpScale: 0.07,
+      roughness: 0.86,
+      metalness: 0.0,
+    });
+  }
+  // Crystal frosted miniature sculpture (balanced specular & restrained glow)
+  const c = new THREE.Color(hex).lerp(new THREE.Color('#7dd3fc'), 0.26);
+  return new THREE.MeshPhysicalMaterial({
+    color: c,
+    roughness: 0.22,
+    metalness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.12,
+    transparent: true,
+    opacity: 0.90,
+    envMapIntensity: 0.72,
+    emissive: c.clone(),
+    emissiveIntensity: opts.glow ? 0.34 : 0.10,
+  });
+}
+
+function buildLandmarkProp(spec, modeKey) {
+  const g = new THREE.Group();
+  const P = {
+    crimson: modeKey === 'papercut' ? '#c2422d' : modeKey === 'clay' ? '#e36452' : '#f472b6',
+    gold: modeKey === 'papercut' ? '#dfa74a' : modeKey === 'clay' ? '#f5cb66' : '#7dd3fc',
+    cream: modeKey === 'papercut' ? '#f8f2e6' : modeKey === 'clay' ? '#fffaf2' : '#e0f2fe',
+    ink: modeKey === 'papercut' ? '#362d27' : modeKey === 'clay' ? '#3a3434' : '#1e293b',
+    leaf: modeKey === 'papercut' ? '#587f69' : modeKey === 'clay' ? '#6db57d' : '#2dd4bf',
+    trunk: modeKey === 'papercut' ? '#9e7049' : modeKey === 'clay' ? '#b87d56' : '#818cf8',
+    stone: modeKey === 'papercut' ? '#d8cbb5' : modeKey === 'clay' ? '#e3d5c3' : '#94a3b8',
+    snow: modeKey === 'papercut' ? '#fcfaf4' : modeKey === 'clay' ? '#ffffff' : '#f0f9ff',
+    ice: modeKey === 'papercut' ? '#7fa7b3' : modeKey === 'clay' ? '#86c6e3' : '#38bdf8',
+  };
+
+  const addM = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  // Little circular pedestal disc so every landmark sits crisply on its province
+  const baseMat = makePropMat(modeKey, P.cream);
+  addM(new THREE.CylinderGeometry(1.55, 1.7, 0.24, 18), baseMat, 0, 0.12, 0);
+
+  if (spec.kind === 'greatwall') {
+    // Beijing: Watchtower + crenellated wall wings + golden double-eave roof
+    const wallM = makePropMat(modeKey, P.stone);
+    const redM = makePropMat(modeKey, P.crimson);
+    const goldM = makePropMat(modeKey, P.gold, { gold: true, glow: true });
+    addM(new THREE.BoxGeometry(2.6, 1.1, 0.72), wallM, 0, 0.75, 0);
+    addM(new THREE.BoxGeometry(1.55, 1.75, 1.45), wallM, 0, 1.1, 0);
+    // Battlements
+    for (const bx of [-0.62, 0, 0.62]) {
+      addM(new THREE.BoxGeometry(0.32, 0.34, 0.22), wallM, bx, 2.12, 0.64);
+      addM(new THREE.BoxGeometry(0.32, 0.34, 0.22), wallM, bx, 2.12, -0.64);
+    }
+    addM(new THREE.BoxGeometry(1.18, 0.68, 1.08), redM, 0, 2.26, 0);
+    addM(new THREE.ConeGeometry(1.22, 0.78, 4), goldM, 0, 2.94, 0, 0, Math.PI / 4, 0);
+    addM(new THREE.SphereGeometry(0.16, 10, 8), goldM, 0, 3.38, 0);
+  } else if (spec.kind === 'panda') {
+    // Sichuan: Adorable seated clay panda + segmented bamboo stalks
+    const whiteM = makePropMat(modeKey, P.snow);
+    const blackM = makePropMat(modeKey, P.ink);
+    const bamM = makePropMat(modeKey, P.leaf);
+    // Body & head
+    addM(new THREE.SphereGeometry(0.82, 16, 12), whiteM, -0.25, 0.92, 0.1).scale.set(1.0, 0.92, 0.92);
+    addM(new THREE.CylinderGeometry(0.80, 0.82, 0.36, 16), blackM, -0.25, 1.18, 0.1);
+    addM(new THREE.SphereGeometry(0.68, 16, 12), whiteM, -0.25, 1.88, 0.16);
+    // Ears, eye patches & paws
+    addM(new THREE.SphereGeometry(0.24, 10, 8), blackM, -0.74, 2.44, 0.12);
+    addM(new THREE.SphereGeometry(0.24, 10, 8), blackM, 0.24, 2.44, 0.12);
+    addM(new THREE.SphereGeometry(0.15, 8, 8), blackM, -0.46, 1.94, 0.74);
+    addM(new THREE.SphereGeometry(0.15, 8, 8), blackM, -0.04, 1.94, 0.74);
+    addM(new THREE.SphereGeometry(0.26, 10, 8), blackM, -0.78, 0.56, 0.64);
+    addM(new THREE.SphereGeometry(0.26, 10, 8), blackM, 0.28, 0.56, 0.64);
+    // Twin bamboo stalks + leaf clusters
+    for (const [bx, bz, h] of [[0.88, -0.22, 3.1], [1.18, 0.28, 2.3]]) {
+      addM(new THREE.CylinderGeometry(0.10, 0.12, h, 8), bamM, bx, 0.24 + h / 2, bz);
+      addM(new THREE.ConeGeometry(0.42, 0.68, 5), bamM, bx - 0.12, 0.24 + h, bz, 0, 0, 0.38);
+      addM(new THREE.ConeGeometry(0.36, 0.58, 5), bamM, bx + 0.16, 0.24 + h * 0.76, bz, 0, 0, -0.45);
+    }
+  } else if (spec.kind === 'pearl') {
+    // Shanghai: Oriental Pearl Tower (tripod legs + twin spheres + spire)
+    const bodyM = makePropMat(modeKey, P.cream);
+    const orbM = makePropMat(modeKey, P.crimson, { glow: true });
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3;
+      addM(new THREE.CylinderGeometry(0.09, 0.12, 1.7, 8), bodyM, Math.cos(a) * 0.45, 0.95, Math.sin(a) * 0.45, -Math.sin(a) * 0.36, 0, Math.cos(a) * 0.36);
+    }
+    addM(new THREE.CylinderGeometry(0.16, 0.22, 3.8, 12), bodyM, 0, 2.1, 0);
+    addM(new THREE.SphereGeometry(0.62, 16, 12), orbM, 0, 1.85, 0);
+    addM(new THREE.SphereGeometry(0.45, 16, 12), orbM, 0, 3.35, 0);
+    addM(new THREE.SphereGeometry(0.22, 12, 10), orbM, 0, 4.18, 0);
+    addM(new THREE.CylinderGeometry(0.03, 0.08, 1.05, 8), bodyM, 0, 4.78, 0);
+  } else if (spec.kind === 'everest') {
+    // Tibet: Snow-capped Everest twin peaks + miniature crimson-and-white Potala hall
+    const rockM = makePropMat(modeKey, P.stone);
+    const snowM = makePropMat(modeKey, P.snow);
+    const redM = makePropMat(modeKey, P.crimson);
+    const goldM = makePropMat(modeKey, P.gold, { gold: true, glow: true });
+    addM(new THREE.ConeGeometry(1.45, 2.85, 6), rockM, -0.35, 1.62, -0.2);
+    addM(new THREE.ConeGeometry(0.66, 1.32, 6), snowM, -0.35, 2.48, -0.2);
+    addM(new THREE.ConeGeometry(1.05, 2.15, 6), rockM, 0.72, 1.28, -0.35);
+    addM(new THREE.ConeGeometry(0.46, 0.96, 6), snowM, 0.72, 1.92, -0.35);
+    // Tiny Potala Palace silhouette at foot
+    addM(new THREE.BoxGeometry(1.35, 0.56, 0.66), snowM, 0.15, 0.52, 0.74);
+    addM(new THREE.BoxGeometry(0.76, 0.44, 0.52), redM, 0.15, 0.98, 0.72);
+    addM(new THREE.BoxGeometry(0.82, 0.10, 0.58), goldM, 0.15, 1.24, 0.72);
+  } else if (spec.kind === 'pagoda') {
+    // Zhejiang: 3-tier West Lake Pagoda + layered Jiangnan pine
+    const wallM = makePropMat(modeKey, P.cream);
+    const roofM = makePropMat(modeKey, P.crimson);
+    const goldM = makePropMat(modeKey, P.gold, { gold: true, glow: true });
+    const leafM = makePropMat(modeKey, P.leaf);
+    const trunkM = makePropMat(modeKey, P.trunk);
+    for (let i = 0; i < 3; i++) {
+      const s = 1 - i * 0.22;
+      const y = 0.62 + i * 0.86;
+      addM(new THREE.CylinderGeometry(0.42 * s, 0.48 * s, 0.54, 6), wallM, -0.36, y, 0);
+      addM(new THREE.ConeGeometry(0.88 * s, 0.44, 6), roofM, -0.36, y + 0.44, 0);
+    }
+    addM(new THREE.CylinderGeometry(0.03, 0.08, 0.52, 8), goldM, -0.36, 3.32, 0);
+    // Companion pine tree
+    addM(new THREE.CylinderGeometry(0.11, 0.15, 0.85, 8), trunkM, 0.85, 0.66, 0.28);
+    addM(new THREE.ConeGeometry(0.66, 0.95, 7), leafM, 0.85, 1.32, 0.28);
+    addM(new THREE.ConeGeometry(0.48, 0.80, 7), leafM, 0.85, 1.88, 0.28);
+  } else if (spec.kind === 'palm') {
+    // Hainan: Tropical curved coconut palm + twin coconuts
+    const trunkM = makePropMat(modeKey, P.trunk);
+    const leafM = makePropMat(modeKey, P.leaf);
+    const nutM = makePropMat(modeKey, P.gold);
+    for (let i = 0; i < 5; i++) {
+      addM(new THREE.CylinderGeometry(0.14 - i * 0.012, 0.17 - i * 0.012, 0.56, 8), trunkM,
+        i * 0.09, 0.48 + i * 0.46, 0, 0, 0, -0.14 * (i + 1) * 0.5);
+    }
+    const tx = 0.42, ty = 2.66;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6;
+      const frond = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.55, 5), leafM);
+      frond.position.set(tx + Math.cos(a) * 0.68, ty - 0.08, Math.sin(a) * 0.68);
+      frond.rotation.order = 'YXZ';
+      frond.rotation.y = -a + Math.PI / 2;
+      frond.rotation.x = 1.24;
+      frond.scale.z = 0.28;
+      frond.castShadow = true;
+      g.add(frond);
+    }
+    addM(new THREE.SphereGeometry(0.16, 8, 8), nutM, tx + 0.16, ty - 0.18, 0.12);
+    addM(new THREE.SphereGeometry(0.16, 8, 8), nutM, tx - 0.14, ty - 0.20, -0.14);
+  } else if (spec.kind === 'wildgoose') {
+    // Shaanxi: Big Wild Goose Pagoda (Tang square brick tiers)
+    const brickM = makePropMat(modeKey, P.gold);
+    const eaveM = makePropMat(modeKey, P.trunk);
+    for (let i = 0; i < 4; i++) {
+      const s = 1 - i * 0.18;
+      const y = 0.60 + i * 0.72;
+      addM(new THREE.BoxGeometry(1.18 * s, 0.56, 1.18 * s), brickM, 0, y, 0);
+      addM(new THREE.BoxGeometry(1.42 * s, 0.14, 1.42 * s), eaveM, 0, y + 0.34, 0);
+    }
+    addM(new THREE.ConeGeometry(0.38, 0.56, 4), eaveM, 0, 3.52, 0, 0, Math.PI / 4, 0);
+  } else if (spec.kind === 'canton') {
+    // Guangdong: Canton Tower (hyperboloid waisted silhouette + glowing top ring)
+    const bodyM = makePropMat(modeKey, P.cream);
+    const glowM = makePropMat(modeKey, P.crimson, { glow: true });
+    addM(new THREE.CylinderGeometry(0.32, 0.62, 1.95, 14), bodyM, 0, 1.22, 0);
+    addM(new THREE.CylinderGeometry(0.50, 0.32, 1.65, 14), bodyM, 0, 2.98, 0);
+    addM(new THREE.TorusGeometry(0.46, 0.08, 8, 18), glowM, 0, 3.68, 0, Math.PI / 2, 0, 0);
+    addM(new THREE.CylinderGeometry(0.03, 0.09, 1.15, 8), glowM, 0, 4.35, 0);
+  } else if (spec.kind === 'ice') {
+    // Heilongjiang: Frost onion-dome pavilion + snowy spruce
+    const wallM = makePropMat(modeKey, P.cream);
+    const domeM = makePropMat(modeKey, P.ice, { glow: true });
+    const snowM = makePropMat(modeKey, P.snow);
+    addM(new THREE.CylinderGeometry(0.68, 0.74, 1.45, 10), wallM, -0.32, 0.96, 0);
+    addM(new THREE.SphereGeometry(0.64, 14, 12), domeM, -0.32, 1.96, 0);
+    addM(new THREE.ConeGeometry(0.32, 0.86, 10), domeM, -0.32, 2.66, 0);
+    // Snowy spruce
+    addM(new THREE.ConeGeometry(0.62, 1.05, 7), domeM, 0.86, 0.92, 0.25);
+    addM(new THREE.ConeGeometry(0.46, 0.90, 7), snowM, 0.86, 1.60, 0.25);
+  } else if (spec.kind === 'yurt') {
+    // Xinjiang: Silk Road domed yurt + red patterned band + twin alpine pines
+    const feltM = makePropMat(modeKey, P.snow);
+    const bandM = makePropMat(modeKey, P.crimson);
+    const leafM = makePropMat(modeKey, P.leaf);
+    addM(new THREE.CylinderGeometry(0.92, 0.96, 0.72, 16), feltM, -0.25, 0.60, 0);
+    addM(new THREE.TorusGeometry(0.94, 0.07, 8, 20), bandM, -0.25, 0.94, 0, Math.PI / 2, 0, 0);
+    addM(new THREE.SphereGeometry(0.92, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), feltM, -0.25, 0.95, 0);
+    addM(new THREE.CylinderGeometry(0.24, 0.26, 0.18, 12), bandM, -0.25, 1.90, 0);
+    addM(new THREE.ConeGeometry(0.46, 1.35, 6), leafM, 0.98, 1.05, -0.26);
+    addM(new THREE.ConeGeometry(0.36, 1.02, 6), leafM, 1.15, 0.86, 0.34);
+  }
+
+  const s = spec.scale * (modeKey === 'clay' ? 1.15 : modeKey === 'crystal' ? 1.04 : 0.96);
+  g.scale.setScalar(s);
+  return g;
+}
+
+/* ---------- Full Craft Diorama Rebuild ---------- */
+function buildCraftDiorama(modeKey) {
+  if (!currentGeoJSON) return;
+
+  disposeGroup(stageGroup);
+  disposeGroup(provincesGroup);
+  disposeGroup(jdGroup);
+  disposeGroup(landmarksGroup);
+
+  stageGroup = buildStage(modeKey);
+  dioramaRoot.add(stageGroup);
+
+  provincesGroup = new THREE.Group();
+  landmarksGroup = new THREE.Group();
+  regions = [];
+  pickMeshes = [];
+  animatedProps = [];
+  hoveredRegion = null;
+
+  const jdFeatures = [];
+  for (const f of currentGeoJSON.features) {
+    if (isJDFeature(f)) {
+      jdFeatures.push(f);
+      continue;
+    }
+    const region = buildRegionForMode(f, activeProj, modeKey);
+    if (region) {
+      regions.push(region);
+      provincesGroup.add(region.group);
+    }
+  }
+  dioramaRoot.add(provincesGroup);
+
+  jdGroup = buildNineDash(jdFeatures, activeProj, modeKey);
+  dioramaRoot.add(jdGroup);
+
+  // Place 10 iconic 3D cultural landmarks onto matching provinces (when viewing China)
+  if (isChinaGeo) {
+    const byShort = new Map(regions.map(r => [r.short, r]));
+    for (const spec of LANDMARK_SPECS) {
+      const reg = byShort.get(spec.province);
+      if (!reg) continue;
+      const p = activeProj(spec.ll);
+      if (!p) continue;
+      const prop = buildLandmarkProp(spec, modeKey);
+      prop.position.set(p[0], reg.topY + 0.02, p[1]);
+      prop.userData.region = reg;
+      prop.traverse(ch => {
+        if (ch.isMesh) {
+          ch.userData.region = reg;
+          pickMeshes.push(ch);
+        }
+      });
+      // Parent prop inside the province's group so it lifts together on hover!
+      reg.group.add(prop);
+      animatedProps.push({
+        prop,
+        baseY: reg.topY + 0.02,
+        phase: hashStr(spec.id) % 628 / 100,
+      });
+    }
+  }
+  setPropsVisibility(showProps);
+
+  // Restore selection reference by province name if previously selected
+  if (selectedRegion) {
+    const match = regions.find(r => r.short === selectedRegion.short);
+    selectedRegion = match || null;
+    if (selectedRegion) {
+      selectedRegion.targetLift = 1.9;
+      updateDetailCard(selectedRegion);
+    } else {
+      closeDetailCard(false);
+    }
+  }
+
+  document.getElementById('kpiRegions').textContent = fmt(regions.length);
+  document.getElementById('kpiLandmarks').textContent = fmt(animatedProps.length);
+}
+
+function setPropsVisibility(visible) {
+  showProps = visible;
+  for (const item of animatedProps) {
+    item.prop.visible = visible;
+  }
+  document.getElementById('btnProps').setAttribute('aria-pressed', String(visible));
+}
+
+function setShadowsEnabled(enabled) {
+  shadowsEnabled = enabled;
+  renderer.shadowMap.enabled = enabled;
+  keyLight.castShadow = enabled;
+  renderer.shadowMap.needsUpdate = true;
+  document.getElementById('btnShadow').setAttribute('aria-pressed', String(enabled));
+}
+
+/* =============================================================================
+ * MODE SWITCHING & HUD SYNC
+ * ===========================================================================*/
+function applyCraftMode(modeKey, save = true) {
+  if (!CRAFT_MODES[modeKey]) return;
+  activeModeKey = modeKey;
+  const mode = CRAFT_MODES[modeKey];
+
+  // Switch root CSS theme class
+  document.documentElement.classList.remove('mode-papercut', 'mode-clay', 'mode-crystal');
+  document.documentElement.classList.add(mode.htmlClass);
+
+  // Save preference safely
+  if (save) {
+    try { localStorage.setItem(CONFIG.storageKey, modeKey); } catch (_) { /* ignore */ }
+  }
+
+  // Scene background, environment & lighting
+  scene.background = TEXTURES.bgMap[modeKey];
+  scene.environment = modeKey === 'crystal' ? crystalEnvTex : null;
+  renderer.toneMappingExposure = mode.exposure;
+
+  const L = mode.lights;
+  hemiLight.color.set(L.hemi[0]);
+  hemiLight.groundColor.set(L.hemi[1]);
+  hemiLight.intensity = L.hemi[2];
+
+  keyLight.color.set(L.key[0]);
+  keyLight.intensity = L.key[1];
+  keyLight.position.set(...L.key[2]);
+  keyLight.shadow.radius = mode.shadowRadius;
+
+  rimLight.color.set(L.rim[0]);
+  rimLight.intensity = L.rim[1];
+  rimLight.position.set(...L.rim[2]);
+
+  accentLight.color.set(L.accent[0]);
+  accentLight.intensity = L.accent[1];
+  accentLight.position.set(...L.accent[2]);
+
+  // Configure bloom safely: bypass EffectComposer entirely when bloom is null
+  if (mode.bloom) {
+    bloomPass.strength = mode.bloom.strength;
+    bloomPass.radius = mode.bloom.radius;
+    bloomPass.threshold = mode.bloom.threshold;
+    useBloomComposer = true;
+  } else {
+    useBloomComposer = false;
+  }
+
+  // Rebuild geometry & craft materials
+  buildCraftDiorama(modeKey);
+
+  // Update HUD text, badges & palette swatches
+  document.getElementById('brandIcon').textContent = mode.icon;
+  document.getElementById('kpiCraft').textContent = mode.label;
+  document.getElementById('craftTitle').textContent = mode.craftTitle;
+  document.getElementById('craftTag').textContent = mode.craftTag;
+  document.getElementById('craftDesc').textContent = mode.craftDesc;
+  document.getElementById('legendTitle').textContent = mode.legendTitle;
+  document.getElementById('stitchLabel').textContent = mode.stitchLabel;
+
+  document.getElementById('craftSpecs').innerHTML = mode.specs
+    .map(s => `<span class="spec-chip">${esc(s)}</span>`)
+    .join('');
+
+  document.getElementById('swatchGrid').innerHTML = mode.palette
+    .map(sw => `<div class="swatch-item"><i class="swatch-chip" style="background:${esc(sw.hex)}"></i><span>${esc(sw.name)}</span></div>`)
+    .join('');
+
+  document.querySelectorAll('#modeBar .mode-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === modeKey));
+  });
+
+  if (selectedRegion) updateDetailCard(selectedRegion);
+  announceStatus(`已切换至${mode.label}材质模式`);
+}
+
+/* =============================================================================
+ * INTERACTION — Hover Spring, Gallery Tooltip, Click Focus, Keyboard & Drag-Drop
+ * ===========================================================================*/
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2(-99, -99);
+let pointerClient = { x: 0, y: 0 };
+let pointerMoved = false;
+let pointerDownPos = { x: 0, y: 0 };
+
+const hoverTipEl = document.getElementById('hoverTip');
+const detailCardEl = document.getElementById('detailCard');
+const srStatusEl = document.getElementById('srStatus');
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+
+function announceStatus(text) {
+  srStatusEl.textContent = '';
+  requestAnimationFrame(() => { srStatusEl.textContent = text; });
+}
+
+function showToast(msg, ms = 2400) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+
+function renderHoverTooltip(region, x, y) {
+  if (!region) {
+    hoverTipEl.style.display = 'none';
+    hoverTipEl.setAttribute('aria-hidden', 'true');
+    return;
+  }
+  const pct = Math.min(100, Math.max(12, Math.round((region.meta.score / 1000) * 100)));
+  hoverTipEl.innerHTML = `
+    <div class="ht-top">
+      <div class="ht-name"><i class="ht-dot" style="background:${esc(region.swatch.hex)}"></i><span>${esc(region.name)}</span></div>
+      <span class="ht-tier">第 ${esc(region.meta.tier)} 层</span>
+    </div>
+    <div class="ht-kv"><span>文化地标</span><b>${esc(region.meta.landmark)}</b></div>
+    <div class="ht-kv"><span>传统工艺</span><b>${esc(region.meta.craft)}</b></div>
+    <div class="ht-kv"><span>代表色彩</span><b>${esc(region.swatch.name)} · ${esc(region.swatch.hex)}</b></div>
+    <div class="ht-kv"><span>示例文创热度</span><b>${esc(fmt(region.meta.score))}</b></div>
+    <div class="ht-bar"><i style="width:${pct}%"></i></div>
+  `;
+  hoverTipEl.style.display = 'block';
+  hoverTipEl.setAttribute('aria-hidden', 'false');
+
+  const pad = 16;
+  const w = hoverTipEl.offsetWidth || 240;
+  const h = hoverTipEl.offsetHeight || 140;
+  const left = Math.min(window.innerWidth - w - pad, Math.max(pad, x + 18));
+  const top = Math.min(window.innerHeight - h - pad, Math.max(pad, y - h * 0.42));
+  hoverTipEl.style.left = `${left}px`;
+  hoverTipEl.style.top = `${top}px`;
+}
+
+function updateDetailCard(region) {
+  if (!region) return;
+  document.getElementById('dtSwatch').style.background = region.swatch.hex;
+  document.getElementById('dtName').textContent = region.name;
+  document.getElementById('dtLandmark').textContent = region.meta.landmark;
+  document.getElementById('dtCraft').textContent = region.meta.craft;
+  document.getElementById('dtColor').textContent = `${region.swatch.name} (${region.swatch.hex})`;
+  document.getElementById('dtScore').textContent = `${fmt(region.meta.score)} / 1,000`;
+  document.getElementById('dtMeter').style.width = `${Math.min(100, Math.round((region.meta.score / 1000) * 100))}%`;
+  document.getElementById('dtTier').textContent = `第 ${region.meta.tier} 层阶梯 · 示例数据`;
+  detailCardEl.classList.add('open');
+
+  document.querySelectorAll('#landmarkGrid .lm-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.province === region.short);
+  });
+}
+
+function closeDetailCard(resetCam = true) {
+  selectedRegion = null;
+  detailCardEl.classList.remove('open');
+  document.querySelectorAll('#landmarkGrid .lm-btn').forEach(b => b.classList.remove('active'));
+  if (resetCam) flyCamera(new THREE.Vector3(...CONFIG.camHomePos), new THREE.Vector3(...CONFIG.camHomeTarget), 0.9);
+}
+
+function flyCamera(toPos, toTarget, duration = 0.85) {
+  camTween = {
+    t: 0,
+    dur: Math.max(0.15, duration),
+    fromPos: camera.position.clone(),
+    toPos: toPos.clone(),
+    fromTarget: controls.target.clone(),
+    toTarget: toTarget.clone(),
+  };
+}
+
+function focusProvince(region) {
+  if (!region) return;
+  selectedRegion = region;
+  updateDetailCard(region);
+  const tgt = region.centroid.clone();
+  const offset = new THREE.Vector3(6, 36, 38);
+  flyCamera(tgt.clone().add(offset), tgt, 0.9);
+  announceStatus(`已聚焦 ${region.name}，文化地标：${region.meta.landmark}`);
+}
+
+function focusProvinceByName(short) {
+  const reg = regions.find(r => r.short === short || normName(r.name) === short);
+  if (reg) focusProvince(reg);
+}
+
+function renderLandmarkChips() {
+  const grid = document.getElementById('landmarkGrid');
+  grid.innerHTML = QUICK_CHIPS.map(lm =>
+    `<button type="button" class="lm-btn" data-province="${esc(lm.province)}"><i class="dot" aria-hidden="true"></i><span>${esc(lm.chip)}</span></button>`
+  ).join('');
+  grid.querySelectorAll('.lm-btn').forEach(btn => {
+    btn.addEventListener('click', () => focusProvinceByName(btn.dataset.province));
+  });
+}
+
+// Canvas pointer events
+renderer.domElement.addEventListener('pointerdown', e => {
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+  camTween = null;
+});
+
+renderer.domElement.addEventListener('pointermove', e => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  pointerClient = { x: e.clientX, y: e.clientY };
+  pointerMoved = true;
+});
+
+renderer.domElement.addEventListener('pointerleave', () => {
+  hoveredRegion = null;
+  pointerMoved = false;
+  renderer.domElement.classList.remove('hovering');
+  renderHoverTooltip(null);
+});
+
+renderer.domElement.addEventListener('click', e => {
+  if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) > 6) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObjects(pickMeshes, false);
+  if (hits.length && hits[0].object.userData?.region) {
+    focusProvince(hits[0].object.userData.region);
+  } else if (selectedRegion) {
+    closeDetailCard(true);
+  }
+});
+
+// UI Buttons
+document.querySelectorAll('#modeBar .mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyCraftMode(btn.dataset.mode, true));
+});
+
+document.getElementById('btnProps').addEventListener('click', () => {
+  setPropsVisibility(!showProps);
+  announceStatus(showProps ? '已显示立体微缩地标' : '已隐藏立体微缩地标');
+});
+
+document.getElementById('btnRotate').addEventListener('click', () => {
+  autoRotateOn = !autoRotateOn;
+  controls.autoRotate = autoRotateOn;
+  document.getElementById('btnRotate').setAttribute('aria-pressed', String(autoRotateOn));
+  announceStatus(autoRotateOn ? '已开启自动旋转' : '已暂停自动旋转');
+});
+
+document.getElementById('btnShadow').addEventListener('click', () => {
+  setShadowsEnabled(!shadowsEnabled);
+  announceStatus(shadowsEnabled ? '已开启柔光阴影' : '已关闭柔光阴影');
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  closeDetailCard(true);
+  announceStatus('已重置至全国展台全景视角');
+});
+
+document.getElementById('dtClose').addEventListener('click', () => closeDetailCard(false));
+document.getElementById('dtBack').addEventListener('click', () => closeDetailCard(true));
+
+// Inlined PNG / WebM Exporter
+const btnRec = document.getElementById('btnRec');
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'diorama-craft-map',
+  renderFrame: () => renderCurrentFrame(),
+  onStateChange: (recording, sec) => {
+    btnRec.classList.toggle('recording', recording);
+    btnRec.textContent = recording ? `⏹ 停止 (${sec}s)` : '⏺ 录屏';
+    if (!recording) {
+      showToast('WebM 视频已导出下载');
+      announceStatus('WebM 录屏已停止并导出');
+    }
+  },
+});
+
+document.getElementById('btnShot').addEventListener('click', async () => {
+  try {
+    await recorder.capturePNG();
+    showToast('高清 PNG 截图已保存');
+    announceStatus('高清 PNG 截图已保存');
+  } catch (err) {
+    showToast(`截图失败：${err.message}`);
+  }
+});
+
+btnRec.addEventListener('click', () => {
+  try {
+    const started = recorder.toggleRecording();
+    if (started) {
+      showToast('开始录制 WebM 视频…');
+      announceStatus('开始录制 WebM 视频');
+    }
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Accessible Toolbar Roving-Tabindex Fallback when native focusgroup is unsupported
+(function initToolbarKeyboardFallback() {
+  const bar = document.getElementById('toolbar');
+  if (!bar || 'focusGroup' in HTMLElement.prototype) return;
+  const items = Array.from(bar.querySelectorAll('button'));
+  if (!items.length) return;
+  items.forEach((b, i) => { b.tabIndex = i === 0 ? 0 : -1; });
+  bar.addEventListener('focusin', ({ target }) => {
+    if (items.includes(target)) items.forEach(b => { b.tabIndex = b === target ? 0 : -1; });
+  });
+  bar.addEventListener('keydown', e => {
+    const idx = items.indexOf(document.activeElement);
+    if (idx < 0) return;
+    const rtl = getComputedStyle(bar).direction === 'rtl';
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (e.key === 'ArrowLeft') next = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      items[next].focus();
+    }
+  });
+})();
+
+// Keyboard shortcuts
+window.addEventListener('keydown', e => {
+  if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+  if (e.key === '1') applyCraftMode('papercut', true);
+  else if (e.key === '2') applyCraftMode('clay', true);
+  else if (e.key === '3') applyCraftMode('crystal', true);
+  else if (e.key === 'Escape') closeDetailCard(true);
+});
+
+// Local GeoJSON File Input & Drag-Drop Fallback
+function handleLocalGeoFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result || ''));
+      if (!parsed || !Array.isArray(parsed.features) || !parsed.features.length) {
+        throw new Error('文件不是有效的 GeoJSON FeatureCollection');
+      }
+      currentGeoJSON = parsed;
+      activeProj = makeProjection(parsed);
+      document.getElementById('errorOverlay').classList.add('hidden');
+      document.getElementById('loading').classList.add('hidden');
+      document.getElementById('geoSourceNote').textContent = `本地导入 · ${file.name.slice(0, 18)}`;
+      applyCraftMode(activeModeKey, false);
+      closeDetailCard(true);
+      showToast(`已加载本地 GeoJSON（${fmt(regions.length)} 个区域）`);
+    } catch (err) {
+      showToast(`解析失败：${err.message}`, 3600);
+    }
+  };
+  reader.readAsText(file);
+}
+
+for (const id of ['fileInputTop', 'fileInputErr']) {
+  const input = document.getElementById(id);
+  input.addEventListener('change', e => {
+    handleLocalGeoFile(e.target.files?.[0]);
+    input.value = '';
+  });
+}
+
+const dropOverlay = document.getElementById('dropOverlay');
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dropOverlay.classList.add('show'); });
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropOverlay.classList.remove('show'); });
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.remove('show');
+  const file = e.dataTransfer?.files?.[0];
+  if (file) handleLocalGeoFile(file);
+});
+
+document.getElementById('btnRetry').addEventListener('click', () => loadGeoData());
+
+/* =============================================================================
+ * DATA LOADING
+ * ===========================================================================*/
+async function loadGeoData() {
+  const loadingEl = document.getElementById('loading');
+  const errEl = document.getElementById('errorOverlay');
+  errEl.classList.add('hidden');
+  loadingEl.classList.remove('hidden');
+
+  const ctrl = new AbortController();
+  const timer = CONFIG.fetchTimeout > 0 ? setTimeout(() => ctrl.abort(), CONFIG.fetchTimeout) : 0;
+  try {
+    const res = await fetch(CONFIG.geoUrl, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (!json || !Array.isArray(json.features)) throw new Error('返回内容不是有效的 GeoJSON FeatureCollection');
+    currentGeoJSON = json;
+    activeProj = makeProjection(json);
+    renderLandmarkChips();
+    applyCraftMode(activeModeKey, false);
+    loadingEl.classList.add('hidden');
+  } catch (err) {
+    loadingEl.classList.add('hidden');
+    document.getElementById('errMsg').textContent =
+      `请求 ${CONFIG.geoUrl} 失败（${err.name === 'AbortError' ? '连接超时' : err.message}）。可重试或拖入本地 GeoJSON。`;
+    errEl.classList.remove('hidden');
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/* =============================================================================
+ * ANIMATE — Non-Negative Clamped dt, Document Hidden Pause, Spring Physics
+ * ===========================================================================*/
+function renderCurrentFrame() {
+  if (useBloomComposer) composer.render();
+  else renderer.render(scene, camera);
+}
+
+let lastMs = performance.now();
+let elapsed = 0;
+let rafId = 0;
+
+function tick(now) {
+  rafId = requestAnimationFrame(tick);
+  if (document.hidden) {
+    lastMs = now;
+    return;
+  }
+  const dt = Math.max(0, Math.min((now - lastMs) / 1000, 0.1));
+  lastMs = now;
+  elapsed += dt;
+  SHADER_UNIFORMS.uTime.value = elapsed;
+
+  // Smooth camera glide tween
+  if (camTween) {
+    camTween.t += dt;
+    const k = Math.min(1, camTween.t / camTween.dur);
+    const ease = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    camera.position.lerpVectors(camTween.fromPos, camTween.toPos, ease);
+    controls.target.lerpVectors(camTween.fromTarget, camTween.toTarget, ease);
+    if (k >= 1) camTween = null;
+  }
+
+  controls.update();
+
+  // Hover raycasting
+  if (pointerMoved && pickMeshes.length) {
+    pointerMoved = false;
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hits = raycaster.intersectObjects(pickMeshes, false);
+    const hitRegion = hits.length ? hits[0].object.userData?.region || null : null;
+    hoveredRegion = hitRegion;
+    renderer.domElement.classList.toggle('hovering', Boolean(hitRegion));
+    renderHoverTooltip(hitRegion, pointerClient.x, pointerClient.y);
+  }
+
+  // Soft spring lift & highlight per province
+  const mode = CRAFT_MODES[activeModeKey];
+  const hoverEdgeCol = new THREE.Color(mode.edgeHover);
+  for (let i = 0; i < regions.length; i++) {
+    const r = regions[i];
+    const isSel = r === selectedRegion;
+    const isHov = r === hoveredRegion;
+    r.targetLift = isSel ? 1.85 : isHov ? 1.45 : 0;
+
+    // Damped spring physics
+    const force = (r.targetLift - r.liftY) * 145;
+    r.liftVel = (r.liftVel + force * dt) * Math.exp(-15 * dt);
+    r.liftY += r.liftVel * dt;
+    if (Math.abs(r.targetLift - r.liftY) < 0.002 && Math.abs(r.liftVel) < 0.005) {
+      r.liftY = r.targetLift;
+      r.liftVel = 0;
+    }
+    r.group.position.y = r.liftY;
+
+    // Emissive & rim accent interpolation
+    const hi = isSel ? 1.0 : isHov ? 0.72 : 0.0;
+    if (r.mainMaterial && r.mainMaterial.emissive) {
+      if (activeModeKey === 'crystal') {
+        r.mainMaterial.emissiveIntensity = r.baseEmissiveIntensity + hi * 0.32;
+      } else {
+        r.mainMaterial.emissive.set(r.swatch.hex);
+        r.mainMaterial.emissiveIntensity = hi * 0.16;
+      }
+    }
+    if (r.edgeMaterial && r.baseEdgeColor) {
+      r.edgeMaterial.color.copy(r.baseEdgeColor).lerp(hoverEdgeCol, hi);
+    }
+  }
+
+  // Subtle ambient bobbing for clay clouds & miniature props in crystal/clay modes
+  if (animatedClouds.length && !CONFIG.shotMode) {
+    for (const c of animatedClouds) {
+      c.group.position.y = c.baseY + Math.sin(elapsed * 0.75 + c.phase) * 0.42;
+      c.group.position.x = c.baseX + Math.cos(elapsed * 0.32 + c.phase) * 0.85;
+    }
+  }
+
+  renderCurrentFrame();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastMs = performance.now();
+});
+
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+});
+
+// Debug verification hook gated strictly behind ?debug
+if (QS.has('debug')) {
+  window.__DIORAMA__ = {
+    setMode: (k) => { applyCraftMode(k, false); renderCurrentFrame(); return activeModeKey; },
+    toggleProps: (v) => { setPropsVisibility(v ?? !showProps); renderCurrentFrame(); return showProps; },
+    toggleShadows: (v) => { setShadowsEnabled(v ?? !shadowsEnabled); renderCurrentFrame(); return shadowsEnabled; },
+    toggleAutoRotate: (v) => {
+      autoRotateOn = v ?? !autoRotateOn;
+      controls.autoRotate = autoRotateOn;
+      document.getElementById('btnRotate').setAttribute('aria-pressed', String(autoRotateOn));
+      return autoRotateOn;
+    },
+    focusProvince: (short) => {
+      const reg = regions.find(r => r.short === short);
+      if (reg) {
+        selectedRegion = reg;
+        reg.liftY = 1.85;
+        reg.targetLift = 1.85;
+        updateDetailCard(reg);
+        const tgt = reg.centroid.clone();
+        camera.position.copy(tgt).add(new THREE.Vector3(6, 36, 38));
+        controls.target.copy(tgt);
+        controls.update();
+        renderCurrentFrame();
+      }
+      return Boolean(reg);
+    },
+    simulateHover: (short) => {
+      const reg = regions.find(r => r.short === short) || null;
+      hoveredRegion = reg;
+      if (reg) {
+        reg.liftY = 1.45;
+        reg.targetLift = 1.45;
+        renderHoverTooltip(reg, 740, 420);
+      } else {
+        renderHoverTooltip(null);
+      }
+      renderCurrentFrame();
+      return reg ? reg.name : null;
+    },
+    resetView: () => {
+      closeDetailCard(false);
+      camTween = null;
+      camera.position.set(...CONFIG.camHomePos);
+      controls.target.set(...CONFIG.camHomeTarget);
+      controls.update();
+      renderCurrentFrame();
+    },
+    getState: () => ({
+      mode: activeModeKey,
+      regionsCount: regions.length,
+      landmarksCount: animatedProps.length,
+      showProps,
+      shadowsEnabled,
+      autoRotateOn,
+      useBloomComposer,
+      selected: selectedRegion ? selectedRegion.short : null,
+      rendererInfo: (() => {
+        const gl = renderer.getContext();
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      })(),
+    }),
+    getHudRects: () => {
+      const ids = ['titleCard', 'modeBar', 'craftPanel', 'legendPanel', 'toolbar', 'detailCard'];
+      const out = {};
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        const st = getComputedStyle(el);
+        if (st.display === 'none') continue;
+        const r = el.getBoundingClientRect();
+        out[id] = { x: Math.round(r.left), y: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
+      }
+      return out;
+    },
+  };
+}
+
+loadGeoData();
+rafId = requestAnimationFrame(tick);
+</script>
+</body>
+</html>

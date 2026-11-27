@@ -36,7 +36,7 @@ Convert: `topojson.feature(topo, topo.objects.countries)` → GeoJSON FeatureCol
 |---|---|
 | MapLibre vector style (light/dark/voyager) | `https://basemaps.cartocdn.com/gl/positron-gl-style/style.json`, `dark-matter-gl-style`, `voyager-gl-style` |
 | MapLibre vector with building heights | OpenFreeMap `https://tiles.openfreemap.org/styles/liberty` (has `building` layer with `render_height`) |
-| Raster DEM terrain (terrarium) | `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png` (encoding `terrarium`, maxzoom 15) |
+| Raster DEM terrain (terrarium) | `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png` (encoding `terrarium`, maxzoom 15; decode RGB in Three.js via `meters = (R * 256 + G + B / 256) - 32768`, always provide a deterministic procedural fallback) |
 | Satellite raster | Esri World Imagery `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` (attribution required) |
 | Earth textures for Three.js globe | `https://cdn.jsdelivr.net/npm/three-globe@2.45.0/example/img/earth-blue-marble.jpg`, `earth-night.jpg`, `earth-topology.png` |
 

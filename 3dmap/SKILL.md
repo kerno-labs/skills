@@ -1,6 +1,6 @@
 ---
 name: 3dmap
-description: Build rich, beautiful 3D maps of every kind — data-visualization dashboards (China/world GeoJSON extrusion, fly lines, light walls, 3D bars, heatmaps, ripples, timeline playback, drill-down transitions), city digital twins (building growth, vertical scan, night windows, road light flow, radar sweep, dynamic weather), wind/flow field maps, real-geography maps (MapLibre 3D buildings, deck.gl trips/hexagons, Cesium globe, terrain, shadows, elevation contours & 3D viewshed analysis), and stylized/game maps (low-poly isometric, hex strategy, voxel, vintage paper, ink-wash). Ships 16 theme presets, 7 reusable Metal-safe effect snippets, and 12 runnable single-file HTML templates with PNG/WebM export. Use whenever the user asks for a 3D map, 3D globe, map dashboard/大屏, city digital twin, wind/flow map, fly-line/migration map, terrain or GIS analysis view, or a stylized/game map. Triggers - 3D地图, 三维地图, 立体地图, 地图大屏, 数据大屏地图, 飞线图, 迁徙图, 光墙, 电子围栏, 3D地球, 卫星轨道, 城市数字孪生, 智慧城市, 建筑扫光, 道路流光, 时间轴地图, 风场地图, 流场粒子, 气象地图, 城市白模, 热力地图, 六边形地图, 体素地图, 等距地图, 低多边形地图, 复古地图, 水墨地图, 等高线, 视域分析, 3D map, 3D globe, map dashboard, choropleth 3D, flyline, light wall, city digital twin, wind flow map, timeline map, isometric map, hex map, voxel map, terrain map, viewshed.
+description: Build rich, beautiful 3D maps of every kind — data-visualization dashboards (China/world GeoJSON extrusion, fly lines, light walls, 3D bars, heatmaps, ripples, timeline playback, drill-down transitions), smart-city digital twins, 3D underground transit/metro networks, real-geography maps (MapLibre 3D buildings, deck.gl trips/hexagons, Cesium globe, terrain, shadows, elevation contours & 3D viewshed analysis), scientific & survey maps (wind/flow fields, airborne LiDAR 280k point clouds, ocean bathymetry & maritime shipping), and stylized/craft maps (papercut/clay/crystal craft dioramas, low-poly isometric, hex strategy, voxel, vintage paper, ink-wash). Ships 16 theme presets, 7 reusable Metal-safe effect snippets, 16 runnable single-file HTML templates with PNG/WebM export, and an interactive local gallery launcher (index.html). Use whenever the user asks for a 3D map, 3D globe, map dashboard/大屏, city digital twin, 3D metro/transit map, LiDAR point cloud, ocean bathymetry, craft diorama, wind/flow map, fly-line/migration map, terrain or GIS analysis view, or a stylized/game map. Triggers - 3D地图, 三维地图, 立体地图, 地图大屏, 数据大屏地图, 飞线图, 迁徙图, 光墙, 电子围栏, 3D地球, 卫星轨道, 城市数字孪生, 智慧城市, 建筑扫光, 道路流光, 3D地铁, 地下管网, 轨道交通, 等高线, 激光点云, LiDAR, 点云测绘, 海洋水深, 海底地形, 远洋航运, 剪纸地图, 黏土地图, 水晶地图, 微缩沙盘, 时间轴地图, 风场地图, 流场粒子, 气象地图, 城市白模, 热力地图, 六边形地图, 体素地图, 等距地图, 低多边形地图, 复古地图, 水墨地图, 视域分析, 3D map, 3D globe, map dashboard, choropleth 3D, flyline, light wall, city digital twin, 3D transit, LiDAR point cloud, ocean bathymetry, craft diorama, wind flow map, timeline map, isometric map, hex map, voxel map, terrain map, viewshed.
 ---
 
 # 3dmap — 3D Map Builder
@@ -23,11 +23,15 @@ Produce a polished, runnable 3D map that matches the user's intent. Default deli
 | 省/市/全国 数据大屏, region values, 立体挤出, 飞线, 光墙, 下钻转场 | dataviz | Three.js | `china-dashboard-extrude-flylines.html` |
 | Region bars / heatmap / ripples, 时间轴年度动态演进 | dataviz | Three.js | `bars-heatmap-province.html` |
 | World / global routes, 3D earth, 航线, 云层, 昼夜, 卫星轨道, 3D 柱状地球 | dataviz/globe | Three.js | `world-globe-flylines.html` |
-| 智慧城市, 园区数字孪生, 建筑生长/扫光, 夜景灯光, 道路流光, 电子围栏, 雷达, 天气 | dataviz/city | Three.js | `threejs-city-twin.html` |
-| 气象风场, 洋流流场, 台风/气旋粒子拖尾, 全球/中国近海风速探测 | dataviz/globe | Three.js | `wind-flow-map.html` |
+| 智慧城市, 园区数字孪生, 建筑生长/扫光, 夜景灯光, 道路流光, 电子围栏, 雷达, 天气 | city | Three.js | `threejs-city-twin.html` |
+| 3D 地铁/轨交网络, 多层地下隧道, 换乘光柱, 实时列车动画, 跨深度路径规划 | city/transit | Three.js | `transit-network-3d.html` |
 | Real streets, OSM 3D buildings, zoomable city basemap, POIs | geo | MapLibre GL | `maplibre-3d-city.html` |
 | Large point/trip datasets, GPS trajectories, hexbin aggregation, arcs at scale | geo | MapLibre + deck.gl | `deckgl-trips-hexagon.html` |
-| Real terrain, mountains, whole-earth navigation, 日照阴影, 等高线, 3D 视域分析 | globe | CesiumJS | `cesium-terrain.html` |
+| Real terrain, mountains, whole-earth navigation, 日照阴影, 等高线, 3D 视域分析 | geo/globe | CesiumJS | `cesium-terrain.html` |
+| 气象风场, 洋流流场, 台风/气旋粒子拖尾, 全球/中国近海风速探测 | science | Three.js | `wind-flow-map.html` |
+| 机载 LiDAR 激光点云测绘, 28 万 GPU 点云, 高程/分类/强度设色, 无人机扫描与剖切 | science | Three.js | `lidar-pointcloud-map.html` |
+| 3D 海洋水深地形, 海沟/海岭剖面, 海面透明剥离, 远洋货轮航线与实时声呐测深 | science | Three.js | `ocean-bathymetry-map.html` |
+| 创意手工材质沙盘, 剪纸层叠 (papercut), 黏土微缩 (clay), 磨砂晶体 (crystal) | stylized/craft | Three.js | `diorama-craft-map.html` |
 | Cute / casual / game / tourism illustrative map, isometric island + dynamic weather | stylized | Three.js | `lowpoly-isometric-island.html` |
 | Strategy game board, hex tiles, biome map, A* pathfinding | stylized | Three.js | `hex-game-map.html` |
 | Minecraft-like, pixel, blocky terrain, real-map voxelization | stylized | Three.js | `voxel-map.html` |
@@ -36,8 +40,11 @@ Produce a polished, runnable 3D map that matches the user's intent. Default deli
 Picking rules:
 - Need **real-world basemap tiles / street-level zoom** → MapLibre (not Three.js).
 - Need **Three.js bespoke city shaders (growth, vertical scan, night windows, road glow, light wall, weather)** → `threejs-city-twin.html`.
-- Need **> ~50k points or trips** → deck.gl layers.
-- Need **true elevation / whole-globe streaming / GIS terrain analysis (contours, shadows, viewshed)** → Cesium.
+- Need **subsurface metro / underground transit layers** → `transit-network-3d.html`.
+- Need **> ~50k points or trips on a real street basemap** → deck.gl layers (`deckgl-trips-hexagon.html`); **dense 3D survey point cloud with elevation/classification/intensity & slicing** → `lidar-pointcloud-map.html`.
+- Need **true elevation / whole-globe streaming / GIS terrain analysis (contours, shadows, viewshed)** → Cesium (`cesium-terrain.html`).
+- Need **undersea bathymetry trenches & maritime shipping lanes** → `ocean-bathymetry-map.html`.
+- Need **tactile papercut / clay / frosted-crystal craft aesthetic** → `diorama-craft-map.html`.
 - Need **full art control / bespoke shaders / dashboard look / wind flow** → Three.js.
 - Mixed requests: combine (e.g. MapLibre + deck.gl), or use Three.js and fake the rest.
 
@@ -89,6 +96,8 @@ All snippets are Metal-safe (no `pow(<=0, y)` or unguarded `fwidth`), theme-toke
 | Drill-down explode/assemble & theme dissolve | `snippets/transitions.js`, `effects-recipes.md#transitions` | — | — |
 | PNG screenshot & WebM video export | `snippets/recorder.js`, `effects-recipes.md#export` | `preserveDrawingBuffer` + `recorder.js` | `recorder.js` |
 | GIS analysis (sun shadows, elevation contours, 3D viewshed) | — | hillshade | `globe-cesium.md#gis-analysis` |
+| 3D underground transit & multi-depth tunnels | `transit-network-3d.html` | subway layers | 3D Tiles |
+| GPU point clouds, bathymetry, craft diorama materials | `lidar-pointcloud-map.html`, `ocean-bathymetry-map.html`, `diorama-craft-map.html` | `PointCloudLayer` | `Cesium3DTileset` |
 
 ## Non-negotiable quality bar
 
@@ -119,7 +128,8 @@ All snippets are Metal-safe (no `pow(<=0, y)` or unguarded `fwidth`), theme-toke
 
 ## Files
 
-- `templates/` — 12 runnable single-file HTML references (see table). `gallery/` has Metal-GPU-verified screenshots of each.
+- `index.html` — interactive local gallery launcher (`http://localhost:8080/`) with category filters, search, stack filter, thumbnails, and 1-click launch for all 16 templates.
+- `templates/` — 16 runnable single-file HTML references (see decision table). `gallery/` has real-Apple-Metal-GPU-verified screenshots of each.
 - `snippets/` — 7 reusable Metal-safe effect modules (`lightwall.js`, `city-effects.js`, `timeline.js`, `weather.js`, `windfield.js`, `transitions.js`, `recorder.js`).
 - `themes/themes.json` — 16 theme token sets.
 - `references/data-sources.md` — GeoJSON URLs (DataV adcode, world-atlas), user data shapes, CORS fallback.

@@ -1,0 +1,3477 @@
+<!DOCTYPE html>
+<!--
+=====================================================================================
+  lidar-pointcloud-map.html — 激光点云 · LiDAR 3D 测绘扫描地图 (3dmap skill template)
+=====================================================================================
+  PURPOSE
+    Museum-grade airborne LiDAR 3D point-cloud survey & terrain scanning showcase built
+    with Three.js (r187), custom Apple-Metal-safe GPU point-cloud GLSL shaders, and
+    real AWS/Mapzen Terrarium DEM elevation tiles (with instant deterministic fallback):
+
+    1. High-Precision GPU Point Cloud (~280,000 points, 1 draw call THREE.Points):
+       • Single BufferGeometry with per-point attributes:
+           position (vec3), aElev (normalized height), aClass (ASPRS 0..4),
+           aIntensity (LiDAR laser return reflectance), aJitter (deterministic hash).
+       • Seeded Fisher-Yates point permutation so `geometry.setDrawRange()` acts as
+         true uniform spatial decimation (30%–100% density slider) across all classes.
+       • 2 Switchable LiDAR Survey Scenes:
+         - 滨江城市测绘 (city, default): Coastal/river valley fused with real AWS
+           Terrarium mountain ridge foothills + 68 architectural CBD towers (supertall
+           spire, twin skybridge towers, ribbed waterfront opera shell, helical tower,
+           wave convention hall), twin-pylon cable-stayed bridge with 32+ stay cables,
+           elevated interchange ramps, river surface & multi-return tree canopies.
+         - 张家界 · 天门山 DEM (terrain): Real 2×2 AWS Terrarium DEM tiles centered
+           on Tianmen Mountain karst canyon ([110.479, 29.051], z=12) sampled into
+           280,000 classified airborne LiDAR points (cliffs, forest canopy, Lishui
+           valley river, suspended alpine cableway & summit temple complex).
+
+    2. Three Real-Time LiDAR Coloring Modes:
+       • 高程设色 (elevation, default): Spectral 5-stop elevation gradient modulated
+         by LiDAR return intensity so architectural facades & terrain relief stay crisp.
+       • 地物分类 (classification): Standard ASPRS classes (地面 / 建筑 / 植被 / 水体 /
+         桥梁设施) with interactive per-class filter toggles & live breakdown stats.
+       • 反射强度 (intensity): High-contrast monochrome LiDAR return reflectance glow
+         highlighting road markings, bridge cables, curtain-wall mullions & rock cliffs.
+
+    3. Airborne UAV Survey Animation & Real-Time Shader Scan Wave:
+       • Multi-rotor LiDAR survey UAV gliding along a sweeping figure-8 flight track,
+         projecting a translucent volumetric laser fan swath cone onto the scene below.
+       • Dual GPU point-cloud scan wave (UAV nadir swath illumination + expanding
+         radial laser pulse ring) popping point size & glow as the beam sweeps across.
+
+    4. Full Survey Controls, Real-Time 3D Probe, Export & 4 Live Themes:
+       • Point size (1.0–4.0 px), display density (30%–100% via setDrawRange),
+         elevation min/max shader slicing with luminous cut-plane rim highlights,
+         fast 256×256 heightfield raymarch hover probe with 3D laser reticle & tooltip.
+       • 4 live themes: tech-blue (default), cyberpunk, hologram, minimal-light
+         (light studio background with dark high-contrast points & bloom bypassed).
+       • Inlined PNG screenshot & WebM screen recording (`createMapRecorder`).
+
+  HOW TO CUSTOMIZE
+    - CONFIG   : Point budget (`pointCount`), world footprint (`worldSize`), default
+                 scene/mode/theme, Terrarium tile URL, URL param overrides
+                 (?scene=city|terrain&mode=elevation|classification|intensity&theme=...).
+    - THEME    : THEMES holds tokens aligned with themes/themes.json + per-theme
+                 5-stop elevation ramps, ASPRS class palettes, intensity tints & bloom.
+    - DATA     : SCENES defines geographic center [lng, lat], zoom z, elevation scales,
+                 and landmarks; replace builders to load custom LAS/LAZ/XYZ point arrays.
+
+  KEY FUNCTIONS
+    loadTerrariumDEM(sceneDef)   fetch & decode 2×2 AWS Terrarium tiles + fallback
+    buildCitySceneData(dem)      generate 280k classified waterfront city LiDAR points
+    buildTerrainSceneData(dem)   generate 280k classified real-DEM mountain points
+    createPointCloudMaterial()   Metal-safe GLSL shader (3 modes, slice, UAV scan wave)
+    createUavSystem()            animated survey UAV, laser fan cone & flight track
+    probePointCloud(ndc)         60fps raymarch elevation/class/intensity probe
+    applyTheme(key)              restyle HUD, shaders, grid, fog, lights & bloom bypass
+    createMapRecorder(...)       inlined PNG screenshot & WebM MediaRecorder exporter
+=====================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:," />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>激光点云 · LiDAR 3D 测绘扫描地图</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg0: #04173a;
+    --bg1: #020b1a;
+    --fg: #d6f1ff;
+    --muted: rgba(207, 239, 255, 0.66);
+    --accent: #00e5ff;
+    --accent2: #00ffa3;
+    --hl: #ffd23f;
+    --panel: rgba(5, 16, 36, 0.74);
+    --panel-strong: rgba(7, 22, 46, 0.90);
+    --line: rgba(63, 208, 255, 0.24);
+    --card-bg: rgba(0, 229, 255, 0.08);
+    --btn-bg: rgba(0, 229, 255, 0.10);
+    --btn-hover: rgba(0, 229, 255, 0.20);
+    --shadow: 0 14px 38px rgba(0, 0, 0, 0.50);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    --accent-fg: #03131f;
+    --font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+    --mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, monospace;
+  }
+
+  html.light-ui {
+    color-scheme: light;
+    --panel: rgba(252, 253, 255, 0.82);
+    --panel-strong: rgba(255, 255, 255, 0.94);
+    --line: rgba(31, 41, 55, 0.14);
+    --card-bg: rgba(47, 107, 255, 0.06);
+    --btn-bg: rgba(47, 107, 255, 0.08);
+    --btn-hover: rgba(47, 107, 255, 0.16);
+    --shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+    --inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --accent-fg: #ffffff;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg1); color: var(--fg);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+    accent-color: var(--accent);
+  }
+
+  #stage { position: fixed; inset: 0; z-index: 1; }
+  #stage canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+  #stage canvas:active { cursor: grabbing; }
+
+  .glass {
+    background: var(--panel);
+    backdrop-filter: blur(16px) saturate(155%);
+    -webkit-backdrop-filter: blur(16px) saturate(155%);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: var(--shadow), var(--inset);
+  }
+
+  /* ---------- Top-Left: Title, Scene Switcher & KPI Readout ---------- */
+  #titleCard {
+    position: fixed; left: 20px; top: 20px; z-index: 10;
+    width: 336px; padding: 14px 16px 13px;
+  }
+  .title-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .title-brand {
+    display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+  }
+  .title-icon {
+    width: 30px; height: 30px; border-radius: 9px; flex: none;
+    display: grid; place-items: center; font-size: 15px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: var(--accent-fg); font-weight: 800;
+    box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 36%, transparent);
+  }
+  #titleCard h1 {
+    font-size: 16px; font-weight: 700; letter-spacing: 0.5px; line-height: 1.2;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .data-badge {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.4px;
+    padding: 3px 8px; border-radius: 999px; white-space: nowrap; flex: none;
+    background: color-mix(in srgb, var(--hl) 20%, transparent);
+    color: var(--hl);
+    border: 1px solid color-mix(in srgb, var(--hl) 46%, transparent);
+  }
+  .data-badge.real {
+    background: color-mix(in srgb, var(--accent2) 18%, transparent);
+    color: var(--accent2);
+    border-color: color-mix(in srgb, var(--accent2) 48%, transparent);
+  }
+  html.light-ui .data-badge {
+    background: rgba(217, 119, 6, 0.13);
+    color: #b45309;
+    border-color: rgba(217, 119, 6, 0.36);
+  }
+  html.light-ui .data-badge.real {
+    background: rgba(13, 148, 136, 0.13);
+    color: #0f766e;
+    border-color: rgba(13, 148, 136, 0.36);
+  }
+
+  .subtitle {
+    margin-top: 6px; font-size: 11px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .subtitle #sceneSub { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .subtitle #coordSub { flex: none; opacity: 0.9; }
+
+  .scene-bar {
+    margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .scene-btn {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 10px; padding: 7px 6px; cursor: pointer;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    transition: transform 0.16s, background 0.18s, border-color 0.18s, color 0.18s;
+    text-align: center; white-space: nowrap; user-select: none;
+  }
+  .scene-btn:hover { background: var(--btn-hover); transform: translateY(-1px); }
+  .scene-btn.on {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 72%, var(--accent2)));
+    color: var(--accent-fg); border-color: transparent;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 34%, transparent);
+  }
+
+  .kpi-row {
+    margin-top: 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  }
+  .kpi {
+    padding: 7px 7px; border-radius: 10px;
+    background: var(--card-bg); border: 1px solid var(--line);
+  }
+  .kpi b {
+    display: block; font-size: 13.5px; font-weight: 700; color: var(--accent);
+    font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap;
+  }
+  .kpi b small { font-size: 9.5px; font-weight: 500; color: var(--muted); margin-left: 1px; }
+  .kpi span { display: block; font-size: 10px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+
+  /* ---------- Bottom-Left: Dynamic Mode Legend & ASPRS Class Filter ---------- */
+  #legendPanel {
+    position: fixed; left: 20px; bottom: 20px; z-index: 10;
+    width: 268px; padding: 13px 15px 12px;
+  }
+  .sec-hd {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.8px;
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .sec-hd .lbl { display: flex; align-items: center; gap: 7px; }
+  .sec-hd .lbl::before {
+    content: ""; width: 3.5px; height: 12px; border-radius: 2px;
+    background: linear-gradient(var(--accent), var(--accent2));
+  }
+  .sec-hd small { font-size: 10.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .sec-link {
+    border: 0; background: transparent; color: var(--accent); cursor: pointer;
+    font: inherit; font-size: 10.5px; font-weight: 600; padding: 1px 4px; border-radius: 5px;
+    transition: background 0.15s;
+  }
+  .sec-link:hover { background: var(--btn-hover); }
+
+  #rampWrap { display: block; }
+  #rampBar {
+    height: 12px; border-radius: 6px; border: 1px solid var(--line);
+    position: relative; overflow: hidden;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
+  }
+  #rampSliceMaskLo, #rampSliceMaskHi {
+    position: absolute; top: 0; bottom: 0;
+    background: rgba(2, 6, 16, 0.72); pointer-events: none;
+  }
+  html.light-ui #rampSliceMaskLo, html.light-ui #rampSliceMaskHi {
+    background: rgba(235, 240, 248, 0.78);
+  }
+  #rampSliceMaskLo { left: 0; width: 0%; border-right: 1.5px solid var(--hl); }
+  #rampSliceMaskHi { right: 0; width: 0%; border-left: 1.5px solid var(--hl); }
+
+  .ramp-ticks {
+    display: flex; justify-content: space-between;
+    margin-top: 5px; font-size: 10.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .ramp-tags {
+    display: flex; justify-content: space-between;
+    margin-top: 2px; font-size: 10.5px; color: var(--fg); opacity: 0.85;
+  }
+
+  #classList {
+    display: none; flex-direction: column; gap: 4px;
+  }
+  .cls-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 8px; border-radius: 8px; cursor: pointer;
+    background: var(--card-bg); border: 1px solid transparent;
+    font-size: 11px; transition: all 0.15s; user-select: none;
+    color: var(--fg); width: 100%; font-family: inherit;
+  }
+  .cls-row:hover { border-color: var(--line); background: var(--btn-hover); }
+  .cls-row.off { opacity: 0.36; text-decoration: line-through; }
+  .cls-left { display: flex; align-items: center; gap: 7px; }
+  .cls-dot {
+    width: 9px; height: 9px; border-radius: 50%; flex: none;
+    box-shadow: 0 0 6px currentColor;
+  }
+  .cls-pct { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .legend-foot {
+    margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--line);
+    font-size: 10px; color: var(--muted); display: flex; justify-content: space-between;
+    gap: 8px; align-items: center; white-space: nowrap;
+  }
+  .legend-foot span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .legend-foot span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+
+  /* ---------- Top-Right: Coloring Mode, Survey Sliders & Themes ---------- */
+  #ctrlPanel {
+    position: fixed; right: 20px; top: 20px; z-index: 10;
+    width: 288px; padding: 14px 15px 13px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .ctrl-block { display: flex; flex-direction: column; gap: 7px; }
+  .ctrl-block + .ctrl-block { padding-top: 9px; border-top: 1px dashed var(--line); }
+
+  .seg-3 {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    padding: 3px; border-radius: 11px;
+    background: var(--card-bg); border: 1px solid var(--line);
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 6px 4px; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    transition: all 0.18s; user-select: none; white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--fg); }
+  .seg-btn.on {
+    background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 74%, var(--accent2)));
+    color: var(--accent-fg);
+    box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  .slider-row { display: flex; flex-direction: column; gap: 3px; }
+  .slider-hd {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 11px;
+  }
+  .slider-hd label { color: var(--muted); cursor: pointer; }
+  .slider-hd b { color: var(--accent); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+
+  input[type="range"] {
+    width: 100%; height: 5px; cursor: pointer;
+    accent-color: var(--accent); background: transparent;
+  }
+
+  .theme-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .theme-btn {
+    border: 1px solid var(--line); background: var(--btn-bg); color: var(--fg);
+    border-radius: 10px; padding: 6px 8px; cursor: pointer;
+    display: flex; align-items: center; gap: 7px;
+    font: inherit; font-size: 11.5px; font-weight: 600;
+    transition: all 0.16s; user-select: none; white-space: nowrap;
+  }
+  .theme-btn:hover { background: var(--btn-hover); transform: translateY(-1px); }
+  .theme-btn.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel-strong));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+  .theme-sw {
+    width: 14px; height: 14px; border-radius: 50%; flex: none;
+    border: 1.5px solid rgba(255, 255, 255, 0.72);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  }
+
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---------- Bottom-Right: UAV Telemetry & Live Probe Readout ---------- */
+  #telemetryPanel {
+    position: fixed; right: 20px; bottom: 20px; z-index: 10;
+    width: 268px; padding: 12px 14px 11px;
+  }
+  .tele-status {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10px; font-weight: 600; color: var(--accent2);
+  }
+  .tele-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--accent2);
+    box-shadow: 0 0 8px var(--accent2);
+    animation: pulseDot 1.6s infinite ease-in-out;
+  }
+  @keyframes pulseDot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+  .tele-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+    margin-bottom: 7px;
+  }
+  .tele-cell {
+    padding: 5px 6px; border-radius: 8px;
+    background: var(--card-bg); border: 1px solid var(--line);
+    text-align: center;
+  }
+  .tele-cell b {
+    display: block; font-size: 12px; font-weight: 700; color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .tele-cell span { display: block; font-size: 9.5px; color: var(--muted); margin-top: 1px; }
+  .probe-bar {
+    padding: 6px 8px; border-radius: 8px;
+    background: var(--card-bg); border: 1px solid var(--line);
+    font-size: 10.5px; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .probe-bar b { color: var(--accent); font-weight: 700; }
+
+  /* ---------- Bottom-Center Floating Action Toolbar ---------- */
+  #toolbar {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10;
+    padding: 6px 8px; border-radius: 999px;
+    display: flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .tb-btn {
+    border: 1px solid transparent; background: transparent; color: var(--fg);
+    padding: 7px 11px; border-radius: 999px; cursor: pointer;
+    font: inherit; font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.16s; user-select: none;
+  }
+  .tb-btn:hover { background: var(--btn-hover); }
+  .tb-btn.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+    color: var(--accent);
+  }
+  html.light-ui .tb-btn.active {
+    background: rgba(47, 107, 255, 0.14);
+    border-color: rgba(47, 107, 255, 0.45);
+    color: #1d4ed8;
+  }
+  .tb-btn.recording {
+    background: #dc2626; color: #ffffff; border-color: transparent;
+    animation: recPulse 1.1s infinite ease-in-out;
+  }
+  @keyframes recPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
+  .tb-sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
+
+  /* ---------- 3D Projected Landmark Pins ---------- */
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+  .geo-pin {
+    position: absolute; left: 0; top: 0; will-change: transform;
+    transform: translate(-50%, -100%);
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .geo-pin .pill {
+    padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+    background: var(--panel-strong); color: var(--fg);
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+    white-space: nowrap; display: flex; align-items: center; gap: 5px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  .geo-pin .pill .dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+  }
+  .geo-pin .pill em {
+    font-style: normal; font-size: 9.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .geo-pin .stem {
+    width: 1px; height: 14px;
+    background: linear-gradient(180deg, var(--accent), transparent);
+  }
+
+  /* ---------- Hover Laser Probe Tooltip ---------- */
+  #tooltip {
+    position: fixed; z-index: 20; pointer-events: none;
+    padding: 8px 11px; border-radius: 10px; font-size: 11px; line-height: 1.5;
+    background: var(--panel-strong); color: var(--fg);
+    border: 1px solid var(--line); box-shadow: var(--shadow);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    opacity: 0; transition: opacity 0.12s; white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #tooltip .tt-top {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 2px;
+  }
+  #tooltip .tt-swatch { width: 8px; height: 8px; border-radius: 50%; }
+  #tooltip b { color: var(--accent); font-size: 12.5px; }
+  #tooltip .tt-sub { color: var(--muted); font-size: 10px; }
+
+  #toast {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%) translateY(-12px);
+    z-index: 25; padding: 8px 16px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
+    transition: opacity 0.25s, transform 0.25s;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ---------- Loading Overlay ---------- */
+  #loading {
+    position: fixed; inset: 0; z-index: 50;
+    display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 44%, var(--bg0), var(--bg1));
+    transition: opacity 0.45s ease;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  .load-box {
+    padding: 24px 32px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 11px;
+  }
+  .load-rings { width: 46px; height: 46px; position: relative; }
+  .load-rings span {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2.5px solid transparent; border-top-color: var(--accent);
+    animation: spin 1.05s linear infinite;
+  }
+  .load-rings span:nth-child(2) {
+    inset: 8px; border-top-color: var(--accent2);
+    animation-duration: 0.78s; animation-direction: reverse;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loadText { font-size: 13px; font-weight: 600; letter-spacing: 0.8px; color: var(--fg); }
+  #loadSub { font-size: 11px; color: var(--muted); }
+
+  @media (max-width: 1120px) {
+    #legendPanel, #telemetryPanel { display: none; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+    "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm",
+    "topojson-client": "https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/+esm"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="stage"></div>
+<div id="labels" aria-hidden="true"></div>
+
+<!-- Top-Left: Title, Scene Switcher & Point-Cloud KPIs -->
+<section id="titleCard" class="glass" aria-label="激光点云测绘概览">
+  <div class="title-row">
+    <div class="title-brand">
+      <div class="title-icon" aria-hidden="true">◈</div>
+      <h1>激光点云 · LiDAR 测绘</h1>
+    </div>
+    <span id="dataBadge" class="data-badge">示例数据</span>
+  </div>
+  <div class="subtitle">
+    <span id="sceneSub">都市滨江 · 机载高密度激光点云测绘</span>
+    <span id="coordSub">29.05°N 110.48°E</span>
+  </div>
+  <div class="scene-bar" role="group" aria-label="切换测绘场景">
+    <button type="button" class="scene-btn on" data-scene="city">滨江城市测绘</button>
+    <button type="button" class="scene-btn" data-scene="terrain">张家界天门山 DEM</button>
+  </div>
+  <div class="kpi-row">
+    <div class="kpi"><b id="kpiPoints">280,000</b><span>渲染总点数</span></div>
+    <div class="kpi"><b id="kpiDensity">44.8<small>点/m²</small></b><span>点云密度</span></div>
+    <div class="kpi"><b id="kpiRange">0–368<small>m</small></b><span>高程范围</span></div>
+  </div>
+</section>
+
+<!-- Bottom-Left: Dynamic Mode Legend (Elevation / ASPRS Classification / Intensity) -->
+<aside id="legendPanel" class="glass" aria-label="点云着色图例">
+  <div class="sec-hd">
+    <span class="lbl" id="legendTitle">高程分层设色</span>
+    <small id="legendNote">光谱梯度</small>
+  </div>
+  <div id="rampWrap">
+    <div id="rampBar">
+      <div id="rampSliceMaskLo"></div>
+      <div id="rampSliceMaskHi"></div>
+    </div>
+    <div class="ramp-ticks">
+      <span id="rampMin">0 m</span>
+      <span id="rampMid">184 m</span>
+      <span id="rampMax">368 m</span>
+    </div>
+    <div class="ramp-tags" id="rampTags">
+      <span>低谷 / 水面</span>
+      <span>中层建筑</span>
+      <span>塔冠 / 峰顶</span>
+    </div>
+  </div>
+  <div id="classList" role="group" aria-label="ASPRS 地物分类筛选"></div>
+  <div class="legend-foot">
+    <span id="sourceFoot">单次 Draw Call · GPU 实时着色</span>
+    <span id="sliceFoot">全高程显示</span>
+  </div>
+</aside>
+
+<!-- Top-Right: Coloring Modes, Survey Parameters & 4 Live Themes -->
+<aside id="ctrlPanel" class="glass" aria-label="点云测绘控制面板">
+  <div class="ctrl-block">
+    <div class="sec-hd">
+      <span class="lbl">点云着色模式</span>
+      <small id="modeTag">高程光谱</small>
+    </div>
+    <div class="seg-3" role="group" aria-label="点云着色模式">
+      <button type="button" class="seg-btn on" data-mode="elevation">高程设色</button>
+      <button type="button" class="seg-btn" data-mode="classification">地物分类</button>
+      <button type="button" class="seg-btn" data-mode="intensity">反射强度</button>
+    </div>
+  </div>
+
+  <div class="ctrl-block">
+    <div class="sec-hd">
+      <span class="lbl">点云与剖切参数</span>
+      <button type="button" id="btnResetSlice" class="sec-link" title="重置高程剖切范围">↺ 重置剖切</button>
+    </div>
+    <div class="slider-row">
+      <div class="slider-hd">
+        <label for="sizeSlider">点云尺寸</label>
+        <b id="sizeVal">1.9 px</b>
+      </div>
+      <input id="sizeSlider" type="range" min="1.0" max="4.0" step="0.1" value="1.9" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-hd">
+        <label for="densitySlider">显示密度（均匀抽稀）</label>
+        <b id="densityVal">100%</b>
+      </div>
+      <input id="densitySlider" type="range" min="30" max="100" step="1" value="100" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-hd">
+        <label for="sliceMinSlider">高程剖切 · 下限</label>
+        <b id="sliceMinVal">0 m</b>
+      </div>
+      <input id="sliceMinSlider" type="range" min="0" max="95" step="1" value="0" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-hd">
+        <label for="sliceMaxSlider">高程剖切 · 上限</label>
+        <b id="sliceMaxVal">368 m</b>
+      </div>
+      <input id="sliceMaxSlider" type="range" min="5" max="100" step="1" value="100" />
+    </div>
+  </div>
+
+  <div class="ctrl-block">
+    <div class="sec-hd">
+      <span class="lbl">视觉主题风格</span>
+      <small>4 套实时切换</small>
+    </div>
+    <div class="theme-grid" role="group" aria-label="切换视觉主题">
+      <button type="button" class="theme-btn on" data-theme="tech-blue">
+        <span class="theme-sw" style="background:linear-gradient(135deg,#00e5ff,#04173a)"></span>科技蓝大屏
+      </button>
+      <button type="button" class="theme-btn" data-theme="cyberpunk">
+        <span class="theme-sw" style="background:linear-gradient(135deg,#ff2bd6,#1a0033)"></span>赛博朋克
+      </button>
+      <button type="button" class="theme-btn" data-theme="hologram">
+        <span class="theme-sw" style="background:linear-gradient(135deg,#00ffd0,#001818)"></span>全息线框
+      </button>
+      <button type="button" class="theme-btn" data-theme="minimal-light">
+        <span class="theme-sw" style="background:linear-gradient(135deg,#2f6bff,#f5f7fa)"></span>极简浅色
+      </button>
+    </div>
+  </div>
+</aside>
+
+<!-- Bottom-Right: Airborne UAV Telemetry & Laser Probe Readout -->
+<aside id="telemetryPanel" class="glass" aria-label="机载测绘遥测面板">
+  <div class="sec-hd">
+    <span class="lbl">机载 LiDAR 遥测</span>
+    <span class="tele-status"><span class="tele-dot"></span><span id="uavStatusText">航测扫描中</span></span>
+  </div>
+  <div class="tele-grid">
+    <div class="tele-cell"><b id="teleAlt">420 m</b><span>无人机航高</span></div>
+    <div class="tele-cell"><b id="teleSwath">640 m</b><span>激光幅宽</span></div>
+    <div class="tele-cell"><b id="teleFreq">600 kHz</b><span>脉冲点频</span></div>
+  </div>
+  <div class="probe-bar">
+    <span id="probeLabel">悬停探针 · 移动鼠标测高</span>
+    <b id="probeReadout">-- m</b>
+  </div>
+</aside>
+
+<!-- Bottom-Center Floating Action Toolbar -->
+<nav id="toolbar" class="glass" aria-label="测绘工具栏">
+  <button type="button" id="btnScan" class="tb-btn active" title="开关点云激光扫描波">📡 扫描波</button>
+  <button type="button" id="btnUav" class="tb-btn active" title="开关机载测绘无人机与激光扇面">✈ 无人机</button>
+  <button type="button" id="btnRotate" class="tb-btn" title="开关自动环绕展示">↻ 自动旋转</button>
+  <button type="button" id="btnReset" class="tb-btn" title="重置默认俯瞰视角">⌖ 重置视角</button>
+  <span class="tb-sep" aria-hidden="true"></span>
+  <button type="button" id="btnShot" class="tb-btn" title="导出高清 PNG 截图">📷 截图</button>
+  <button type="button" id="btnRec" class="tb-btn" title="录制 WebM 演示视频">⏺ 录屏</button>
+</nav>
+
+<!-- Hover Tooltip & Toast -->
+<div id="tooltip" role="status" aria-live="polite"></div>
+<div id="toast" class="glass" role="status" aria-live="polite"></div>
+
+<!-- Initial Loading Overlay -->
+<div id="loading">
+  <div class="load-box glass">
+    <div class="load-rings"><span></span><span></span></div>
+    <div id="loadText">正在构建 280,000 点高精度 LiDAR 点云…</div>
+    <div id="loadSub">AWS Terrarium DEM + 机载激光分类采样</div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { geoMercator } from 'd3-geo';
+
+/* =====================================================================================
+   SECTION 1: CONFIG, UTILITIES & INLINED RECORDER
+   ===================================================================================== */
+const QS = new URLSearchParams(location.search);
+
+const CONFIG = {
+  pointCount: 280000,         // Total points in single THREE.Points draw call
+  worldSize: 112,             // XZ world footprint (-56 .. +56)
+  probeGridRes: 256,          // Fast 256x256 spatial height/class/intensity probe grid
+  tileUrl: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+  tileTimeoutMs: 7500,
+  tileRetries: 1,
+  storageKey: '3dmap.lidar.theme.v1',
+  defaultScene: 'city',
+  defaultMode: 'elevation',
+  defaultTheme: 'tech-blue',
+  defaultPointSize: 1.9,
+  defaultDensity: 100,
+};
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0 || 1e-6), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// Fast deterministic Mulberry32 PRNG for reproducible museum-grade point clouds
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Value noise 2D for smooth natural hills & foliage variation
+function hash2(ix, iz) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function noise2(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = hash2(ix, iz), b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+function fbm2(x, z, octaves = 4) {
+  let sum = 0, amp = 0.5, freq = 1.0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * noise2(x * freq, z * freq);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.04;
+  }
+  return sum / norm;
+}
+
+function readStoredTheme() {
+  try { return localStorage.getItem(CONFIG.storageKey); } catch (_) { return null; }
+}
+function writeStoredTheme(key) {
+  try { localStorage.setItem(CONFIG.storageKey, key); } catch (_) { /* ignore */ }
+}
+
+/* ---------- Inlined PNG / WebM Recorder (from snippets/recorder.js) ---------- */
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = 'lidar-pointcloud-3dmap', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+  let mediaRecorder = null;
+  let chunks = [];
+  let startMs = 0;
+  let timer = null;
+
+  const stamp = () => {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = url; a.download = `${filename}-${stamp()}.png`; a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败（可能受跨域限制）'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    }
+    const stream = canvas.captureStream(fps);
+    const mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(
+      stream,
+      mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate }
+    );
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(timer); timer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250);
+    startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    timer = setInterval(() => {
+      if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000));
+    }, 500);
+    return true;
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    capturePNG,
+    startRecording,
+    stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
+}
+
+/* =====================================================================================
+   SECTION 2: THEME (4 Live Themes Aligned with themes/themes.json)
+   ===================================================================================== */
+const ASPRS_CLASSES = [
+  { id: 0, code: 'C2', name: '地面 / 道路' },
+  { id: 1, code: 'C6', name: '建筑 / 塔楼' },
+  { id: 2, code: 'C5', name: '植被 / 树冠' },
+  { id: 3, code: 'C9', name: '水体 / 河道' },
+  { id: 4, code: 'C17', name: '桥梁 / 设施' },
+];
+
+const THEMES = {
+  'tech-blue': {
+    key: 'tech-blue',
+    id: 0,
+    label: '科技蓝大屏',
+    light: false,
+    background: '#020b1a',
+    bgGrad: ['#051836', '#01050d'],
+    fog: { color: '#020b1c', near: 155, far: 380 },
+    fg: '#d6f1ff',
+    muted: 'rgba(207, 239, 255, 0.66)',
+    accent: '#00e5ff',
+    accent2: '#00ffa3',
+    hl: '#ffd23f',
+    // Crisp high-saturation 5-stop spectral elevation gradient: deep navy -> cyan -> emerald -> gold -> coral
+    elevRamp: ['#14378a', '#00a6e6', '#00d988', '#ffb703', '#ff4d6d'],
+    // ASPRS classes: Ground, Building, Vegetation, Water, Bridge/Infra
+    classColors: ['#7088a8', '#0ea5e9', '#10d97e', '#1e4ed8', '#f59e0b'],
+    intensityTint: ['#0a1930', '#1d568a', '#63bde8', '#e4f7ff'],
+    scanColor: '#7af8ff',
+    sliceColor: '#ffd23f',
+    gridMajor: '#185085',
+    gridMinor: '#092242',
+    frameColor: '#2596d4',
+    uavBody: '#d9eeff',
+    uavAccent: '#00e5ff',
+    fanColor: '#00d8ff',
+    // High bloom threshold so normal point colors stay 100% razor-sharp & saturated; ONLY laser wave & emitter bloom!
+    bloom: { strength: 0.24, radius: 0.24, threshold: 0.94 },
+  },
+  'cyberpunk': {
+    key: 'cyberpunk',
+    id: 1,
+    label: '赛博朋克',
+    light: false,
+    background: '#0b0014',
+    bgGrad: ['#1a0233', '#05000a'],
+    fog: { color: '#0c0018', near: 150, far: 365 },
+    fg: '#ffd9f7',
+    muted: 'rgba(255, 214, 246, 0.66)',
+    accent: '#ff2bd6',
+    accent2: '#00f0ff',
+    hl: '#fff200',
+    elevRamp: ['#2b0f6e', '#7e1fff', '#00d9f5', '#ff2bd6', '#ffe438'],
+    classColors: ['#7d629c', '#e624c8', '#00df94', '#3138e0', '#f5d020'],
+    intensityTint: ['#1b0630', '#7e18d4', '#e85cd6', '#ffe8fc'],
+    scanColor: '#38f8ff',
+    sliceColor: '#fff200',
+    gridMajor: '#6c1b96',
+    gridMinor: '#24073b',
+    frameColor: '#e624c8',
+    uavBody: '#f2d4ff',
+    uavAccent: '#ff2bd6',
+    fanColor: '#00e5ff',
+    bloom: { strength: 0.28, radius: 0.26, threshold: 0.92 },
+  },
+  'hologram': {
+    key: 'hologram',
+    id: 2,
+    label: '全息线框',
+    light: false,
+    background: '#000a0a',
+    bgGrad: ['#001f1d', '#000303'],
+    fog: { color: '#000b0b', near: 148, far: 360 },
+    fg: '#b8fff3',
+    muted: 'rgba(159, 255, 240, 0.64)',
+    accent: '#00ffd0',
+    accent2: '#6bf6ff',
+    hl: '#ffffff',
+    elevRamp: ['#043833', '#007d70', '#00c4a7', '#4cf2d8', '#c9fff5'],
+    classColors: ['#317a72', '#00d9b5', '#34d984', '#085970', '#96f7e8'],
+    intensityTint: ['#032421', '#07786c', '#35d9be', '#d6fff8'],
+    scanColor: '#a8fff2',
+    sliceColor: '#ffffff',
+    gridMajor: '#0b6b60',
+    gridMinor: '#032925',
+    frameColor: '#00d9b5',
+    uavBody: '#c4fff5',
+    uavAccent: '#00ffd0',
+    fanColor: '#00e8c0',
+    bloom: { strength: 0.26, radius: 0.26, threshold: 0.92 },
+  },
+  'minimal-light': {
+    key: 'minimal-light',
+    id: 3,
+    label: '极简浅色',
+    light: true,
+    background: '#f2f5f9',
+    bgGrad: ['#ffffff', '#e4eaf3'],
+    fog: { color: '#edf1f7', near: 175, far: 430 },
+    fg: '#1a2433',
+    muted: 'rgba(26, 36, 51, 0.65)',
+    accent: '#2563eb',
+    accent2: '#0d9488',
+    hl: '#d97706',
+    // Dark high-contrast scientific elevation scale for crisp readability on light studio backdrop
+    elevRamp: ['#132a5e', '#1a64b8', '#0d8a72', '#c97810', '#be243b'],
+    classColors: ['#5f6f85', '#1d4ed8', '#15803d', '#0369a1', '#d97706'],
+    intensityTint: ['#cbd5e1', '#64748b', '#27364b', '#0b1220'],
+    scanColor: '#2563eb',
+    sliceColor: '#dc2626',
+    gridMajor: '#b4c0d0',
+    gridMinor: '#d8e0eb',
+    frameColor: '#64748b',
+    uavBody: '#1e293b',
+    uavAccent: '#2563eb',
+    fanColor: '#2563eb',
+    bloom: null, // Bypass composer completely via renderer.render(scene, camera)!
+  },
+};
+
+/* =====================================================================================
+   SECTION 3: DATA (Scene Definitions, AWS Terrarium DEM Loader & 280k LiDAR Builders)
+   ===================================================================================== */
+const SCENES = {
+  city: {
+    key: 'city',
+    name: '滨江城市测绘',
+    subtitle: '都市滨江 · 机载 LiDAR 融合测绘',
+    center: [110.479, 29.051], // Fetches real Terrarium foothills around Zhangjiajie/Lishui
+    z: 12,
+    spanTiles: 1.0,
+    areaKm2: 6.25,             // 2.5km x 2.5km survey footprint
+    elevMinM: 0,
+    elevMaxM: 368,
+    worldMaxY: 28.5,
+    uavAltM: 420,
+    swathM: 640,
+    camPos: new THREE.Vector3(64, 52, 74),
+    camTarget: new THREE.Vector3(0, 5.5, -1),
+    landmarks: [
+      { name: '星澜国际中心', x: -8, z: -15, elevM: 368 },
+      { name: '滨江斜拉大桥', x: 11, z: 4.5, elevM: 196 },
+      { name: '滨江大剧院', x: 18, z: -20, elevM: 84 },
+      { name: '云镜螺旋塔', x: -25, z: -4, elevM: 224 },
+    ],
+  },
+  terrain: {
+    key: 'terrain',
+    name: '张家界天门山 DEM',
+    subtitle: '张家界天门山 · 实景 DEM 点云',
+    center: [110.479, 29.051],
+    z: 12,
+    spanTiles: 1.18,
+    areaKm2: 96.0,             // ~9.8km x 9.8km real canyon block
+    elevMinM: 200,
+    elevMaxM: 1520,
+    worldMaxY: 27.5,
+    uavAltM: 1850,
+    swathM: 1920,
+    camPos: new THREE.Vector3(68, 54, 72),
+    camTarget: new THREE.Vector3(0, 8.5, 0),
+    landmarks: [
+      { name: '天门山台地主峰', lng: 110.479, lat: 29.051 },
+      { name: '高山客运索道', lng: 110.477, lat: 29.071 },
+      { name: '天门山寺建筑群', lng: 110.470, lat: 29.044 },
+      { name: '澧水峡谷河道', lng: 110.492, lat: 29.088 },
+    ],
+  },
+};
+
+/* ---------- Web Mercator & d3-geo Helpers ---------- */
+function lngLatToTileFrac(lng, lat, z) {
+  const n = Math.pow(2, z);
+  const x = ((lng + 180) / 360) * n;
+  const latRad = (lat * Math.PI) / 180;
+  const y = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n;
+  return [x, y];
+}
+
+function tileFracToLngLat(x, y, z) {
+  const n = Math.pow(2, z);
+  const lng = (x / n) * 360 - 180;
+  const merc = Math.PI * (1 - (2 * y) / n);
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(merc) - Math.exp(-merc)));
+  return [lng, lat];
+}
+
+/* ---------- AWS Terrarium DEM Tile Fetcher & Deterministic Fallback ---------- */
+const tileCache = new Map();
+
+async function fetchTerrariumTile(z, tx, ty) {
+  const key = `${z}/${tx}/${ty}`;
+  if (tileCache.has(key)) return tileCache.get(key);
+  const url = CONFIG.tileUrl.replace('{z}', z).replace('{x}', tx).replace('{y}', ty);
+  let lastErr = null;
+  for (let attempt = 0; attempt <= CONFIG.tileRetries; attempt++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), CONFIG.tileTimeoutMs);
+    try {
+      const resp = await fetch(url, { mode: 'cors', signal: ac.signal });
+      clearTimeout(timer);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const bmp = await createImageBitmap(blob);
+      const c = document.createElement('canvas');
+      c.width = bmp.width; c.height = bmp.height;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      tileCache.set(key, imgData);
+      return imgData;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('Terrarium tile load failed');
+}
+
+function sampleTerrariumMosaic(tiles, txf, tyf) {
+  const fx = txf * 256;
+  const fy = tyf * 256;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const wx = fx - x0, wy = fy - y0;
+  const getH = (gx, gy) => {
+    const tx = Math.floor(gx / 256);
+    const ty = Math.floor(gy / 256);
+    const px = ((gx % 256) + 256) % 256;
+    const py = ((gy % 256) + 256) % 256;
+    const img = tiles.get(`${tx}/${ty}`);
+    if (!img) return 320;
+    const idx = (py * img.width + px) * 4;
+    const d = img.data;
+    return d[idx] * 256 + d[idx + 1] + d[idx + 2] / 256 - 32768;
+  };
+  const h00 = getH(x0, y0), h10 = getH(x0 + 1, y0);
+  const h01 = getH(x0, y0 + 1), h11 = getH(x0 + 1, y0 + 1);
+  return (h00 * (1 - wx) + h10 * wx) * (1 - wy) + (h01 * (1 - wx) + h11 * wx) * wy;
+}
+
+// Deterministic karst mesa + canyon fallback if offline
+function buildProceduralTianmenDEM(res = 256) {
+  const heights = new Float32Array(res * res);
+  let minH = Infinity, maxH = -Infinity;
+  for (let iz = 0; iz < res; iz++) {
+    const v = iz / (res - 1);
+    const nz = v * 2 - 1;
+    for (let ix = 0; ix < res; ix++) {
+      const u = ix / (res - 1);
+      const nx = u * 2 - 1;
+      // Central karst mesa plateau + sheer cliffs + northern Lishui river gorge
+      const dx = (nx - 0.04) * 1.15;
+      const dz = (nz - 0.14) * 1.25;
+      const mesaR = Math.hypot(dx, dz) + (fbm2(u * 6.5 + 3.1, v * 6.5 + 1.4, 4) - 0.5) * 0.34;
+      const mesa = (1 - smoothstep(0.32, 0.54, mesaR)) * 960;
+      const ridge = Math.pow(Math.max(0, 1 - Math.abs(nx * 0.8 + nz * 0.5 - 0.18)), 2.0) * 340;
+      const hills = fbm2(u * 5.2 + 9.4, v * 5.2 + 4.2, 5) * 420;
+      const fine = (fbm2(u * 18.0 + 1.2, v * 18.0 + 7.8, 3) - 0.5) * 110;
+      // Northern river gorge carving
+      const riverCenter = -0.62 + 0.12 * Math.sin(nx * 3.1);
+      const riverDist = Math.abs(nz - riverCenter);
+      const riverCarve = (1 - smoothstep(0.05, 0.24, riverDist)) * 280;
+      let h = 240 + mesa + ridge * 0.65 + hills + fine - riverCarve;
+      h = Math.max(185, h);
+      heights[iz * res + ix] = h;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+  }
+  const [cLng, cLat] = SCENES.terrain.center;
+  const [cx, cy] = lngLatToTileFrac(cLng, cLat, SCENES.terrain.z);
+  const half = SCENES.terrain.spanTiles * 0.5;
+  return {
+    res, heights, minH, maxH, isReal: false,
+    z: SCENES.terrain.z, txMin: cx - half, tyMin: cy - half, spanTiles: SCENES.terrain.spanTiles,
+  };
+}
+
+const demCache = new Map();
+
+async function loadTerrariumDEM(sceneDef) {
+  const cacheKey = `${sceneDef.center.join(',')}_${sceneDef.z}_${sceneDef.spanTiles}`;
+  if (demCache.has(cacheKey)) return demCache.get(cacheKey);
+
+  const res = 256;
+  const [cLng, cLat] = sceneDef.center;
+  const [cx, cy] = lngLatToTileFrac(cLng, cLat, sceneDef.z);
+  const half = sceneDef.spanTiles * 0.5;
+  const txMin = cx - half, txMax = cx + half;
+  const tyMin = cy - half, tyMax = cy + half;
+
+  const ix0 = Math.floor(txMin), ix1 = Math.floor(txMax);
+  const iy0 = Math.floor(tyMin), iy1 = Math.floor(tyMax);
+
+  try {
+    const jobs = [];
+    for (let ty = iy0; ty <= iy1; ty++) {
+      for (let tx = ix0; tx <= ix1; tx++) {
+        jobs.push(fetchTerrariumTile(sceneDef.z, tx, ty).then(img => [`${tx}/${ty}`, img]));
+      }
+    }
+    const entries = await Promise.all(jobs);
+    const tiles = new Map(entries);
+    const heights = new Float32Array(res * res);
+    let minH = Infinity, maxH = -Infinity;
+
+    for (let iz = 0; iz < res; iz++) {
+      const tyf = tyMin + (iz / (res - 1)) * sceneDef.spanTiles;
+      for (let ix = 0; ix < res; ix++) {
+        const txf = txMin + (ix / (res - 1)) * sceneDef.spanTiles;
+        const h = sampleTerrariumMosaic(tiles, txf, tyf);
+        heights[iz * res + ix] = h;
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+      }
+    }
+
+    const dem = { res, heights, minH, maxH, isReal: true, z: sceneDef.z, txMin, tyMin, spanTiles: sceneDef.spanTiles };
+    demCache.set(cacheKey, dem);
+    return dem;
+  } catch (_) {
+    const fallback = buildProceduralTianmenDEM(res);
+    demCache.set(cacheKey, fallback);
+    return fallback;
+  }
+}
+
+function sampleDEMBilinear(dem, u, v) {
+  const cu = clamp(u, 0, 1) * (dem.res - 1);
+  const cv = clamp(v, 0, 1) * (dem.res - 1);
+  const x0 = Math.floor(cu), y0 = Math.floor(cv);
+  const x1 = Math.min(x0 + 1, dem.res - 1), y1 = Math.min(y0 + 1, dem.res - 1);
+  const wx = cu - x0, wy = cv - y0;
+  const g = dem.heights, r = dem.res;
+  const h00 = g[y0 * r + x0], h10 = g[y0 * r + x1];
+  const h01 = g[y1 * r + x0], h11 = g[y1 * r + x1];
+  return (h00 * (1 - wx) + h10 * wx) * (1 - wy) + (h01 * (1 - wx) + h11 * wx) * wy;
+}
+
+/* ---------- Point Cloud Collector with Seeded Uniform Permutation ---------- */
+function createPointCollector(capacity, worldSize, worldMaxY, probeRes) {
+  const rawPos = new Float32Array(capacity * 3);
+  const rawElev = new Float32Array(capacity);
+  const rawClass = new Float32Array(capacity);
+  const rawInt = new Float32Array(capacity);
+  const rawJit = new Float32Array(capacity);
+
+  // Fast 256x256 spatial probe buffer (stores highest hit at each XZ cell)
+  const probeY = new Float32Array(probeRes * probeRes);
+  const probeClass = new Uint8Array(probeRes * probeRes);
+  const probeInt = new Float32Array(probeRes * probeRes);
+  probeY.fill(-999);
+
+  const half = worldSize * 0.5;
+  const classCounts = [0, 0, 0, 0, 0];
+  let cursor = 0;
+
+  function add(x, y, z, cls, intensity, jitter) {
+    if (cursor >= capacity) return;
+    if (x < -half || x > half || z < -half || z > half) return;
+    const i3 = cursor * 3;
+    rawPos[i3] = x;
+    rawPos[i3 + 1] = y;
+    rawPos[i3 + 2] = z;
+    rawElev[cursor] = clamp(y / worldMaxY, 0, 1);
+    rawClass[cursor] = cls;
+    rawInt[cursor] = clamp(intensity, 0.04, 1.0);
+    rawJit[cursor] = jitter;
+    classCounts[cls]++;
+    cursor++;
+
+    // Update spatial probe cell with highest surface return
+    const gx = clamp(Math.floor(((x + half) / worldSize) * probeRes), 0, probeRes - 1);
+    const gz = clamp(Math.floor(((z + half) / worldSize) * probeRes), 0, probeRes - 1);
+    const gi = gz * probeRes + gx;
+    if (y > probeY[gi]) {
+      probeY[gi] = y;
+      probeClass[gi] = cls;
+      probeInt[gi] = intensity;
+    }
+  }
+
+  function finalize(seed) {
+    const n = cursor;
+    // Seeded Fisher-Yates permutation so setDrawRange(0, k) uniformly thins all layers!
+    const perm = new Uint32Array(n);
+    for (let i = 0; i < n; i++) perm[i] = i;
+    const rng = makeRng(seed);
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
+    }
+
+    const pos = new Float32Array(n * 3);
+    const aElev = new Float32Array(n);
+    const aClass = new Float32Array(n);
+    const aIntensity = new Float32Array(n);
+    const aJitter = new Float32Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const s = perm[i];
+      pos[i * 3] = rawPos[s * 3];
+      pos[i * 3 + 1] = rawPos[s * 3 + 1];
+      pos[i * 3 + 2] = rawPos[s * 3 + 2];
+      aElev[i] = rawElev[s];
+      aClass[i] = rawClass[s];
+      aIntensity[i] = rawInt[s];
+      aJitter[i] = rawJit[s];
+    }
+
+    // Fill any empty probe cells gently from neighbors so hover never drops out
+    for (let pass = 0; pass < 2; pass++) {
+      for (let gz = 1; gz < probeRes - 1; gz++) {
+        for (let gx = 1; gx < probeRes - 1; gx++) {
+          const gi = gz * probeRes + gx;
+          if (probeY[gi] < -500) {
+            const nb = gi - 1;
+            if (probeY[nb] > -500) {
+              probeY[gi] = probeY[nb];
+              probeClass[gi] = probeClass[nb];
+              probeInt[gi] = probeInt[nb];
+            }
+          }
+        }
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geometry.setAttribute('aElev', new THREE.BufferAttribute(aElev, 1));
+    geometry.setAttribute('aClass', new THREE.BufferAttribute(aClass, 1));
+    geometry.setAttribute('aIntensity', new THREE.BufferAttribute(aIntensity, 1));
+    geometry.setAttribute('aJitter', new THREE.BufferAttribute(aJitter, 1));
+    geometry.computeBoundingSphere();
+
+    return {
+      geometry,
+      count: n,
+      classCounts,
+      probe: { res: probeRes, y: probeY, cls: probeClass, intensity: probeInt },
+    };
+  }
+
+  return { add, finalize, count: () => cursor };
+}
+
+/* ---------- Scene A: Waterfront City LiDAR Survey (280,000 Points) ---------- */
+function buildCitySceneData(dem) {
+  const S = CONFIG.worldSize;
+  const half = S * 0.5;
+  const maxY = SCENES.city.worldMaxY;
+  const col = createPointCollector(CONFIG.pointCount, S, maxY, CONFIG.probeGridRes);
+  const rng = makeRng(20261127);
+
+  // S-curved waterfront river centerline Z(x)
+  const riverZ = x => 12.5 * Math.sin(x * 0.042 - 0.28) + 9.5 - x * 0.16;
+  const riverHalfWidth = x => 9.8 + 1.8 * Math.sin(x * 0.07 + 0.5);
+
+  // Helper: terrain ground elevation (fuses real Terrarium DEM ridge on backdrop hills!)
+  const demSpan = Math.max(dem.maxH - dem.minH, 10);
+  function cityGroundY(x, z) {
+    const rz = riverZ(x);
+    const rw = riverHalfWidth(x);
+    const distR = Math.abs(z - rz);
+    if (distR < rw) return 0.0; // River water level
+
+    // Crisp riverside embankment step
+    const bankT = smoothstep(rw, rw + 2.6, distR);
+    let h = 0.25 + bankT * 1.15;
+
+    // Gentle urban terrace slope
+    const u = (x + half) / S;
+    const v = (z + half) / S;
+    const demNorm = clamp((sampleDEMBilinear(dem, u, v) - dem.minH) / demSpan, 0, 1);
+
+    // Sculpt scenic mountain ridge backdrop in NW/North-back and SE corner using real DEM!
+    const northHill = smoothstep(-28, -50, z) * smoothstep(26, -34, x) * 0.95
+                    + smoothstep(-32, -54, z) * 0.65;
+    const westHill = smoothstep(-34, -54, x) * smoothstep(22, -26, z) * 0.72;
+    const seHill = smoothstep(32, 53, z) * smoothstep(10, 48, x) * 0.68;
+    const hillMask = clamp(northHill + westHill + seHill, 0, 1.15);
+
+    const ridgeH = (0.35 + demNorm * 0.95) * hillMask * 11.8;
+    const micro = (fbm2(u * 14 + 2.1, v * 14 + 5.7, 3) - 0.5) * 0.55 * bankT;
+    return h + ridgeH + micro;
+  }
+
+  // Helper: sample a crisp architectural box/tower with dense structural corners & floor slabs
+  function sampleBoxBuilding(cx, cz, baseY, w, d, h, rotY, pts, roofDetail = true) {
+    const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+    const toW = (lx, ly, lz) => [
+      cx + lx * cosR - lz * sinR,
+      baseY + ly,
+      cz + lx * sinR + lz * cosR,
+    ];
+    const hw = w * 0.5, hd = d * 0.5;
+    const nEdge = Math.floor(pts * 0.26);
+    const nRoof = Math.floor(pts * 0.22);
+    const nWall = pts - nEdge - nRoof;
+
+    // 1. Crisp vertical corners & roof parapet edges (signature LiDAR edge sharpness)
+    for (let i = 0; i < nEdge; i++) {
+      const r = rng();
+      let lx, ly, lz;
+      if (r < 0.45) {
+        // 4 vertical corners
+        const c = Math.floor(rng() * 4);
+        lx = (c & 1 ? hw : -hw) + (rng() - 0.5) * 0.08;
+        lz = (c & 2 ? hd : -hd) + (rng() - 0.5) * 0.08;
+        ly = rng() * h;
+      } else if (r < 0.80) {
+        // Roof parapet outline
+        const s = Math.floor(rng() * 4);
+        const t = (rng() - 0.5) * 2;
+        lx = s < 2 ? t * hw : (s === 2 ? hw : -hw);
+        lz = s >= 2 ? t * hd : (s === 0 ? hd : -hd);
+        ly = h + (rng() - 0.5) * 0.10;
+      } else {
+        // Horizontal architectural floor bands
+        const floors = Math.max(2, Math.round(h / 1.15));
+        const fl = (Math.floor(rng() * floors) + 0.5) / floors;
+        const s = Math.floor(rng() * 4);
+        const t = (rng() - 0.5) * 2;
+        lx = s < 2 ? t * hw : (s === 2 ? hw : -hw);
+        lz = s >= 2 ? t * hd : (s === 0 ? hd : -hd);
+        ly = fl * h;
+      }
+      const [wx, wy, wz] = toW(lx, ly, lz);
+      col.add(wx, wy, wz, 1, 0.78 + rng() * 0.22, rng());
+    }
+
+    // 2. Facade walls with realistic LiDAR curtain-wall mullion reflectance bands
+    const perim = 2 * (w + d);
+    for (let i = 0; i < nWall; i++) {
+      let u = rng() * perim;
+      let lx, lz, along;
+      if (u < w) { lx = -hw + u; lz = hd; along = u; }
+      else if (u < w + d) { lx = hw; lz = hd - (u - w); along = u - w; }
+      else if (u < 2 * w + d) { lx = hw - (u - w - d); lz = -hd; along = u - w - d; }
+      else { lx = -hw; lz = -hd + (u - 2 * w - d); along = u - 2 * w - d; }
+      const ly = rng() * h;
+      const floorBand = Math.abs(((ly * 1.35) % 1) - 0.5) < 0.14 ? 0.26 : 0.0;
+      const mullion = Math.abs(((along * 1.1) % 1) - 0.5) < 0.12 ? 0.14 : 0.0;
+      const inten = clamp(0.46 + floorBand + mullion + (rng() - 0.5) * 0.14, 0.20, 0.98);
+      const [wx, wy, wz] = toW(lx + (rng() - 0.5) * 0.06, ly, lz + (rng() - 0.5) * 0.06);
+      col.add(wx, wy, wz, 1, inten, rng());
+    }
+
+    // 3. Roof deck + optional rooftop mechanical penthouse
+    for (let i = 0; i < nRoof; i++) {
+      let lx = (rng() - 0.5) * w;
+      let lz = (rng() - 0.5) * d;
+      let ly = h + (rng() - 0.5) * 0.07;
+      let inten = 0.64 + rng() * 0.22;
+      if (roofDetail && h > 4.2 && Math.abs(lx) < hw * 0.42 && Math.abs(lz) < hd * 0.42 && rng() < 0.48) {
+        ly += 0.65 + (rng() < 0.35 ? 0.0 : -rng() * 0.55);
+        inten = 0.80 + rng() * 0.18;
+      }
+      const [wx, wy, wz] = toW(lx, ly, lz);
+      col.add(wx, wy, wz, 1, inten, rng());
+    }
+  }
+
+  // Helper: sample a 3D line segment densely (bridge cables, spires, trusses)
+  function sampleSegment(x0, y0, z0, x1, y1, z1, n, cls, radius, intenBase) {
+    for (let i = 0; i < n; i++) {
+      const t = (i + rng() * 0.7) / n;
+      const x = x0 + (x1 - x0) * t + (rng() - 0.5) * radius;
+      const y = y0 + (y1 - y0) * t + (rng() - 0.5) * radius;
+      const z = z0 + (z1 - z0) * t + (rng() - 0.5) * radius;
+      col.add(x, y, z, cls, clamp(intenBase + (rng() - 0.5) * 0.16, 0.2, 1.0), rng());
+    }
+  }
+
+  // Helper: sample multi-return botanical tree canopy + subtle trunk
+  function sampleTree(tx, tz, baseY, radius, height, pts) {
+    const trunkPts = Math.max(4, Math.floor(pts * 0.10));
+    for (let i = 0; i < trunkPts; i++) {
+      const ly = rng() * height * 0.45;
+      const ang = rng() * Math.PI * 2;
+      const r = 0.14 * rng();
+      col.add(tx + Math.cos(ang) * r, baseY + ly, tz + Math.sin(ang) * r, 2, 0.34 + rng() * 0.18, rng());
+    }
+    const crownCenterY = baseY + height * 0.62;
+    const crownRY = height * 0.46;
+    const lobes = 3;
+    for (let i = trunkPts; i < pts; i++) {
+      const lobe = i % lobes;
+      const la = lobe * 2.1 + tx * 0.3;
+      const ox = Math.cos(la) * radius * 0.28;
+      const oz = Math.sin(la) * radius * 0.28;
+      // Bias slightly toward outer canopy shell (realistic LiDAR first-return density)
+      const u = rng(), v = rng();
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(2 * v - 1);
+      const radFrac = 0.45 + 0.55 * Math.pow(rng(), 0.45);
+      const rx = Math.sin(phi) * Math.cos(theta) * radius * radFrac;
+      const ry = Math.cos(phi) * crownRY * radFrac;
+      const rz = Math.sin(phi) * Math.sin(theta) * radius * radFrac;
+      const wy = Math.max(baseY + 0.35, crownCenterY + ry);
+      const topLight = clamp(0.42 + (ry / crownRY) * 0.28 + rng() * 0.22, 0.22, 0.92);
+      col.add(tx + ox + rx, wy, tz + oz + rz, 2, topLight, rng());
+    }
+  }
+
+  /* ---- 1. HERO LANDMARK ARCHITECTURAL BUILDINGS (~112,000 points, aClass = 1) ---- */
+  const occupied = []; // [cx, cz, padR] to avoid placing trees inside buildings
+  const markOcc = (x, z, r) => occupied.push([x, z, r]);
+
+  // 1A. 星澜国际中心 (368m Tapered Octagonal Supertall Spire)
+  {
+    const cx = -8, cz = -15;
+    const by = cityGroundY(cx, cz);
+    markOcc(cx, cz, 7.2);
+    const totalH = 26.8;
+    const pts = 11500;
+    for (let i = 0; i < pts; i++) {
+      const r = rng();
+      if (r < 0.07) {
+        // Needle spire (23.0 .. 26.8)
+        const t = rng();
+        const rad = (1 - t) * 0.32;
+        const a = rng() * Math.PI * 2;
+        col.add(cx + Math.cos(a) * rad, by + 23.0 + t * 4.2, cz + Math.sin(a) * rad, 1, 0.92 + rng() * 0.08, rng());
+      } else {
+        const yFrac = rng();
+        const ly = yFrac * 23.2;
+        // 3 dramatic architectural setbacks
+        const taper = 1.0 - yFrac * 0.42 - (yFrac > 0.52 ? 0.12 : 0) - (yFrac > 0.80 ? 0.14 : 0);
+        const rad = 4.6 * taper;
+        const side = Math.floor(rng() * 8);
+        const a0 = (side / 8) * Math.PI * 2 + Math.PI / 8;
+        const a1 = ((side + 1) / 8) * Math.PI * 2 + Math.PI / 8;
+        const edgeBias = rng() < 0.24 ? (rng() < 0.5 ? 0.02 : 0.98) : rng();
+        let lx = (Math.cos(a0) * (1 - edgeBias) + Math.cos(a1) * edgeBias) * rad;
+        let lz = (Math.sin(a0) * (1 - edgeBias) + Math.sin(a1) * edgeBias) * rad;
+        // Occasional setback roof crown deck
+        if (rng() < 0.10) {
+          const rf = Math.sqrt(rng());
+          lx *= rf; lz *= rf;
+          const snapY = yFrac > 0.78 ? 23.2 : (yFrac > 0.48 ? 18.6 : 12.1);
+          col.add(cx + lx, by + snapY, cz + lz, 1, 0.82 + rng() * 0.16, rng());
+        } else {
+          const floorRing = Math.abs(((ly * 1.45) % 1) - 0.5) < 0.14 ? 0.28 : 0.0;
+          const isSkyLobby = Math.abs(yFrac - 0.52) < 0.025 || Math.abs(yFrac - 0.80) < 0.022 ? 0.26 : 0.0;
+          col.add(cx + lx, by + ly, cz + lz, 1, clamp(0.50 + floorRing + isSkyLobby + rng() * 0.12, 0.25, 1.0), rng());
+        }
+      }
+    }
+    // Podium base
+    sampleBoxBuilding(cx, cz, by, 10.6, 9.6, 2.8, 0.08, 3200, false);
+  }
+
+  // 1B. 天穹双子塔 + 高空连廊 (285m / 248m Twin Towers + Skybridge)
+  {
+    const x1 = 4.5, z1 = -24.5;
+    const x2 = 12.5, z2 = -26.8;
+    const by1 = cityGroundY(x1, z1), by2 = cityGroundY(x2, z2);
+    markOcc(x1, z1, 5.2); markOcc(x2, z2, 5.0);
+    sampleBoxBuilding(x1, z1, by1, 5.4, 5.2, 20.6, -0.25, 6800, true);
+    sampleBoxBuilding(x2, z2, by2, 5.0, 4.8, 17.8, -0.25, 6000, true);
+    // Skybridge linking twin towers at y = 13.8
+    const sbY = Math.max(by1, by2) + 13.6;
+    for (let i = 0; i < 1600; i++) {
+      const t = rng();
+      const bx = x1 + (x2 - x1) * t;
+      const bz = z1 + (z2 - z1) * t;
+      const ang = Math.atan2(z2 - z1, x2 - x1) + Math.PI * 0.5;
+      const side = (rng() - 0.5) * 2.4;
+      const vh = (rng() - 0.5) * 1.45;
+      col.add(bx + Math.cos(ang) * side, sbY + vh, bz + Math.sin(ang) * side, 1, 0.84 + rng() * 0.16, rng());
+    }
+  }
+
+  // 1C. 滨江大剧院 (Sculptural Ribbed Parabolic Shell Dome on Waterfront)
+  {
+    const cx = 18.0, cz = -19.5;
+    const by = cityGroundY(cx, cz);
+    markOcc(cx, cz, 8.2);
+    // Grand circular plaza plinth
+    for (let i = 0; i < 1800; i++) {
+      const a = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng()) * 7.8;
+      col.add(cx + Math.cos(a) * r, by + 0.55 + (rng() < 0.25 ? -rng() * 0.5 : 0), cz + Math.sin(a) * r, 1, 0.65 + rng() * 0.20, rng());
+    }
+    // 3 intersecting ribbed acoustic shells
+    const shells = [
+      { ox: 0, oz: 0, rx: 6.4, rz: 4.8, h: 6.2, rot: -0.35, pts: 3800 },
+      { ox: -3.2, oz: 1.5, rx: 4.2, rz: 3.4, h: 4.4, rot: 0.25, pts: 2200 },
+      { ox: 3.1, oz: -1.4, rx: 3.9, rz: 3.1, h: 3.9, rot: -0.85, pts: 1900 },
+    ];
+    for (const sh of shells) {
+      const cR = Math.cos(sh.rot), sR = Math.sin(sh.rot);
+      for (let i = 0; i < sh.pts; i++) {
+        const u = rng() * Math.PI;          // arch angle 0..pi
+        const v = (rng() - 0.5) * Math.PI;  // sweep -pi/2..pi/2
+        const rib = Math.abs(Math.sin(v * 10.0)) < 0.15 ? 0.25 : 0.0;
+        const lx = Math.cos(u) * Math.cos(v * 0.72) * sh.rx;
+        const lz = Math.sin(v) * sh.rz;
+        const ly = Math.sin(u) * Math.cos(v * 0.58) * sh.h;
+        const wx = cx + sh.ox + lx * cR - lz * sR;
+        const wz = cz + sh.oz + lx * sR + lz * cR;
+        col.add(wx, by + 0.55 + Math.max(0, ly), wz, 1, clamp(0.60 + rib + (ly / sh.h) * 0.22, 0.3, 1.0), rng());
+      }
+    }
+  }
+
+  // 1D. 云镜螺旋塔 (224m Helical Twisted Tower)
+  {
+    const cx = -25, cz = -4;
+    const by = cityGroundY(cx, cz);
+    markOcc(cx, cz, 5.4);
+    const totalH = 16.8;
+    for (let i = 0; i < 6600; i++) {
+      const yf = rng();
+      const ly = yf * totalH;
+      const twist = yf * 1.25;
+      const hw = 2.9 * (1 - yf * 0.16);
+      const s = Math.floor(rng() * 4);
+      const t = (rng() < 0.24 ? (rng() < 0.5 ? -1 : 1) : (rng() * 2 - 1));
+      let lx = s < 2 ? t * hw : (s === 2 ? hw : -hw);
+      let lz = s >= 2 ? t * hw : (s === 0 ? hw : -hw);
+      if (rng() < 0.10) {
+        lx = (rng() * 2 - 1) * hw; lz = (rng() * 2 - 1) * hw;
+        const cT = Math.cos(1.25), sT = Math.sin(1.25);
+        col.add(cx + lx * cT - lz * sT, by + totalH, cz + lx * sT + lz * cT, 1, 0.85, rng());
+      } else {
+        const cT = Math.cos(twist), sT = Math.sin(twist);
+        const floorLine = Math.abs(((ly * 1.5) % 1) - 0.5) < 0.15 ? 0.25 : 0.0;
+        col.add(cx + lx * cT - lz * sT, by + ly, cz + lx * sT + lz * cT, 1, clamp(0.52 + floorLine + rng() * 0.12, 0.25, 1.0), rng());
+      }
+    }
+  }
+
+  // 1E. 凌波会展中心 (Sweeping Wave-Canopy Hall on South Waterfront)
+  {
+    const cx = -16, cz = 32;
+    const by = cityGroundY(cx, cz);
+    markOcc(cx, cz, 9.5);
+    const rot = -0.22;
+    const cR = Math.cos(rot), sR = Math.sin(rot);
+    for (let i = 0; i < 5200; i++) {
+      const lx = (rng() - 0.5) * 16.0;
+      const lz = (rng() - 0.5) * 8.4;
+      const roofY = 3.6 + 1.35 * Math.sin(lx * 0.42) * Math.cos(lz * 0.24);
+      let ly;
+      let inten = 0.66;
+      if (rng() < 0.62) {
+        ly = roofY;
+        inten = 0.74 + (Math.abs(Math.sin(lx * 1.6)) < 0.18 ? 0.20 : 0.0);
+      } else {
+        // Perimeter glazed curtain walls
+        const side = Math.floor(rng() * 4);
+        const wx0 = side < 2 ? lx : (side === 2 ? 7.8 : -7.8);
+        const wz0 = side >= 2 ? lz : (side === 0 ? 4.0 : -4.0);
+        const ry0 = 3.6 + 1.35 * Math.sin(wx0 * 0.42) * Math.cos(wz0 * 0.24);
+        ly = rng() * ry0;
+        const wx = cx + wx0 * cR - wz0 * sR;
+        const wz = cz + wx0 * sR + wz0 * cR;
+        col.add(wx, by + ly, wz, 1, 0.54 + rng() * 0.22, rng());
+        continue;
+      }
+      col.add(cx + lx * cR - lz * sR, by + ly, cz + lx * sR + lz * cR, 1, clamp(inten, 0.3, 1.0), rng());
+    }
+  }
+
+  // 1F. ~62 Urban CBD & Waterfront Mid-Rise Architectural Blocks (Non-Overlapping)
+  const districts = [
+    // North CBD core cluster (left & center-north of river)
+    [-20, -18, 4.8, 4.6, 14.2, 0.12], [-17, -27, 5.2, 4.4, 11.4, 0.08],
+    [-8, -28, 5.6, 4.8, 12.6, 0.05],  [-1, -21, 4.4, 4.2, 15.8, -0.10],
+    [-16, -8, 4.8, 4.2, 11.8, 0.15],  [-3, -8, 4.6, 4.4, 9.8, -0.05],
+    [5, -13, 5.2, 4.6, 13.4, -0.18],  [-33, -15, 5.4, 4.6, 9.6, 0.20],
+    [-33, -24, 5.0, 4.4, 8.2, 0.18],  [-26, -29, 5.2, 4.8, 7.6, 0.12],
+    [-26, -15, 4.4, 4.2, 10.6, 0.16], [-34, -4, 4.8, 4.4, 8.4, 0.22],
+    [-41, -11, 5.0, 4.4, 6.8, 0.18],  [-40, -2, 4.6, 4.2, 7.2, 0.20],
+    [-20, 6, 4.8, 4.4, 8.8, 0.18],    [-29, 8, 5.2, 4.4, 7.4, 0.20],
+    [-38, 10, 4.8, 4.2, 6.2, 0.22],   [-12, -2, 4.2, 4.0, 10.2, 0.12],
+    // East Waterfront Innovation Cluster (north of eastern river bend)
+    [25, -28, 5.4, 4.6, 12.2, -0.28], [33, -24, 5.0, 4.6, 10.4, -0.32],
+    [39, -31, 5.2, 4.6, 8.6, -0.25],  [19, -33, 5.6, 4.8, 9.8, -0.22],
+    [10, -36, 5.2, 4.4, 8.4, -0.15],  [-2, -37, 5.4, 4.6, 7.8, 0.04],
+    [29, -15, 4.8, 4.2, 9.2, -0.34],  [37, -17, 4.6, 4.2, 8.2, -0.36],
+    [44, -22, 4.8, 4.2, 6.8, -0.32],  [31, -35, 5.0, 4.4, 7.5, -0.24],
+    // South Bank Commercial & Cultural Terrace
+    [4, 29, 5.2, 4.6, 11.2, -0.16],   [12, 26, 4.8, 4.6, 13.6, -0.22],
+    [20, 21, 5.0, 4.4, 12.4, -0.26],  [28, 15, 5.2, 4.6, 10.8, -0.30],
+    [36, 9, 5.0, 4.4, 9.6, -0.34],    [43, 3, 4.8, 4.2, 8.2, -0.36],
+    [14, 36, 5.4, 4.6, 9.4, -0.18],   [23, 32, 5.2, 4.4, 8.6, -0.24],
+    [32, 26, 5.0, 4.4, 7.8, -0.28],   [40, 20, 4.8, 4.2, 7.2, -0.30],
+    [-4, 36, 5.0, 4.4, 8.8, -0.12],   [4, 40, 5.2, 4.4, 7.6, -0.14],
+    [-27, 36, 5.2, 4.6, 7.4, -0.06],  [-36, 32, 4.8, 4.4, 6.6, -0.02],
+    [-16, 43, 5.4, 4.6, 6.8, -0.10],  [-6, 45, 5.0, 4.4, 6.2, -0.12],
+    [22, 41, 4.8, 4.2, 6.4, -0.22],   [32, 36, 4.8, 4.2, 5.8, -0.25],
+    [45, 12, 4.6, 4.2, 6.5, -0.32],   [46, -6, 4.8, 4.2, 7.4, -0.35],
+    // Extra lower riverside terrace & gateway towers
+    [-12, 23, 4.4, 4.0, 8.4, -0.10],  [-2, 22, 4.6, 4.2, 9.6, -0.14],
+    [-31, 25, 4.6, 4.2, 6.8, 0.04],   [-42, 23, 4.8, 4.2, 5.8, 0.08],
+    [25, 8, 4.4, 4.0, 8.8, -0.30],    [34, 1, 4.6, 4.0, 8.2, -0.34],
+    [-45, 2, 4.6, 4.0, 5.6, 0.22],    [-46, -18, 4.8, 4.2, 5.4, 0.16],
+  ];
+
+  for (const [bx, bz, bw, bd, bh, brot] of districts) {
+    // Verify clear of river
+    if (Math.abs(bz - riverZ(bx)) < riverHalfWidth(bx) + 2.8) continue;
+    const by = cityGroundY(bx, bz);
+    markOcc(bx, bz, Math.max(bw, bd) * 0.65 + 0.9);
+    const pts = Math.round(780 + bh * 55);
+    sampleBoxBuilding(bx, bz, by, bw, bd, bh, brot, pts, true);
+    // Add architectural stepped podium on taller buildings
+    if (bh >= 10.0) {
+      sampleBoxBuilding(bx, bz, by, bw * 1.24, bd * 1.24, 2.2, brot, 360, false);
+    }
+  }
+
+  /* ---- 2. GRAND TWIN-PYLON CABLE-STAYED BRIDGE + VIADUCT (~30,000 points, aClass = 4) ---- */
+  {
+    // Bridge spans cleanly across the center river bend: P0 (south) -> P1 (north)
+    const bx0 = 0.0, bz0 = 34.0;
+    const bx1 = 21.0, bz1 = -26.0;
+    const dx = bx1 - bx0, dz = bz1 - bz0;
+    const len = Math.hypot(dx, dz);
+    const ux = dx / len, uz = dz / len;
+    const px = -uz, pz = ux; // perpendicular across deck
+    const deckW = 4.6;
+    const deckYAt = t => {
+      const arch = Math.sin(t * Math.PI);
+      return 1.6 + arch * 4.4;
+    };
+
+    // 2A. Suspended Roadway Deck + Guardrails + Lane Markings (12,500 pts)
+    for (let i = 0; i < 12500; i++) {
+      const t = rng();
+      const dy = deckYAt(t);
+      const r = rng();
+      let lat, ly, inten;
+      if (r < 0.22) {
+        // Guardrails & outer girders
+        const side = rng() < 0.5 ? -1 : 1;
+        lat = side * (deckW * 0.5) + (rng() - 0.5) * 0.12;
+        ly = dy + (rng() < 0.65 ? rng() * 0.72 : -rng() * 0.55);
+        inten = 0.85 + rng() * 0.15;
+      } else if (r < 0.30) {
+        // Center divider & streetlamps
+        lat = (rng() - 0.5) * 0.32;
+        ly = dy + rng() * 0.42;
+        inten = 0.90 + rng() * 0.10;
+      } else {
+        // Road deck surface with bright painted lane stripes
+        lat = (rng() - 0.5) * deckW;
+        ly = dy + (rng() - 0.5) * 0.10;
+        const onLane = Math.abs(Math.abs(lat) - 1.15) < 0.12 && ((t * 42) % 1) < 0.55;
+        inten = onLane ? 0.95 : (0.48 + rng() * 0.18);
+      }
+      const wx = bx0 + dx * t + px * lat;
+      const wz = bz0 + dz * t + pz * lat;
+      col.add(wx, ly, wz, 4, inten, rng());
+    }
+
+    // 2B. Twin Diamond/A-Frame Pylon Towers + Crossbeams + 36 Taut Stay Cables!
+    const pylonTs = [0.35, 0.65];
+    for (const pt of pylonTs) {
+      const cx = bx0 + dx * pt;
+      const cz = bz0 + dz * pt;
+      const dy = deckYAt(pt);
+      const pylonTopY = 19.6;
+
+      // Submerged pier pedestal
+      for (let i = 0; i < 650; i++) {
+        const along = (rng() - 0.5) * 2.4;
+        const lat = (rng() - 0.5) * (deckW + 2.8);
+        col.add(cx + ux * along + px * lat, rng() * (dy + 0.3), cz + uz * along + pz * lat, 4, 0.62 + rng() * 0.18, rng());
+      }
+
+      // Twin inclined A-frame tower legs converging toward apex
+      for (const side of [-1, 1]) {
+        const footLat = side * (deckW * 0.5 + 1.0);
+        const waistLat = side * (deckW * 0.5 + 0.6);
+        const apexLat = side * 0.45;
+        // Lower leg (0 -> dy)
+        sampleSegment(
+          cx + px * footLat, 0.2, cz + pz * footLat,
+          cx + px * waistLat, dy + 2.0, cz + pz * waistLat,
+          720, 4, 0.55, 0.78
+        );
+        // Upper inclined leg (dy -> apex)
+        sampleSegment(
+          cx + px * waistLat, dy + 2.0, cz + pz * waistLat,
+          cx + px * apexLat, pylonTopY, cz + pz * apexLat,
+          1450, 4, 0.50, 0.86
+        );
+      }
+      // 3 horizontal structural crossbeams + crowning beacon
+      for (const cbY of [dy - 0.5, dy + 5.8, pylonTopY - 2.6, pylonTopY - 0.2]) {
+        const frac = clamp((cbY - dy) / (pylonTopY - dy), 0, 1);
+        const span = (deckW * 0.5 + 0.7) * (1 - frac * 0.82);
+        sampleSegment(
+          cx - px * span, cbY, cz - pz * span,
+          cx + px * span, cbY, cz + pz * span,
+          320, 4, 0.38, 0.90
+        );
+      }
+
+      // Stay-cable harp fan (9 pairs each side = 36 cables per pylon!)
+      const cableCount = 9;
+      for (let k = 1; k <= cableCount; k++) {
+        const f = k / cableCount;
+        const anchorY = dy + 5.6 + f * (pylonTopY - dy - 6.6);
+        const anchorSpread = (deckW * 0.5 + 0.5) * (1 - clamp((anchorY - dy) / (pylonTopY - dy), 0, 1) * 0.82);
+        const dtSpan = 0.028 + f * 0.185;
+        for (const dir of [-1, 1]) {
+          const deckT = clamp(pt + dir * dtSpan, 0.05, 0.95);
+          const dyAnchor = deckYAt(deckT) + 0.35;
+          for (const side of [-1, 1]) {
+            const xA = cx + px * (side * anchorSpread);
+            const zA = cz + pz * (side * anchorSpread);
+            const xB = bx0 + dx * deckT + px * (side * (deckW * 0.5));
+            const zB = bz0 + dz * deckT + pz * (side * (deckW * 0.5));
+            sampleSegment(xA, anchorY, zA, xB, dyAnchor, zB, 115, 4, 0.09, 0.94);
+          }
+        }
+      }
+    }
+
+    // 2C. Curved Riverside Elevated Transit Viaduct along South-West Riverbank
+    for (let i = 0; i < 4200; i++) {
+      const t = rng();
+      const vx = -54 + t * 58;
+      const vz = riverZ(vx) + riverHalfWidth(vx) + 4.4;
+      const vy = cityGroundY(vx, vz) + 3.2;
+      const lat = (rng() - 0.5) * 2.5;
+      const rail = Math.abs(lat) > 1.05 ? 0.32 : 0.0;
+      col.add(vx, vy + rail + (rng() - 0.5) * 0.12, vz + lat, 4, rail > 0 ? 0.90 : 0.68 + rng() * 0.15, rng());
+    }
+    // Viaduct support columns
+    for (let vx = -48; vx <= 2; vx += 7.5) {
+      const vz = riverZ(vx) + riverHalfWidth(vx) + 4.4;
+      const gy = cityGroundY(vx, vz);
+      sampleSegment(vx, gy, vz, vx, gy + 3.2, vz, 65, 4, 0.42, 0.72);
+    }
+  }
+
+  /* ---- 3. BOTANICAL TREE CANOPIES & HILLSIDE FOREST (~42,000 points, aClass = 2) ---- */
+  {
+    const isClear = (x, z, pad = 2.0) => {
+      if (Math.abs(z - riverZ(x)) < riverHalfWidth(x) + 1.8) return false;
+      for (let i = 0; i < occupied.length; i++) {
+        const o = occupied[i];
+        if (Math.hypot(x - o[0], z - o[1]) < o[2] + pad) return false;
+      }
+      return true;
+    };
+
+    // 3A. Riverfront Park Promenade Trees (both banks)
+    for (let x = -50; x <= 50; x += 3.1) {
+      for (const side of [-1, 1]) {
+        const tz = riverZ(x) + side * (riverHalfWidth(x) + 2.4 + rng() * 2.0);
+        const tx = x + (rng() - 0.5) * 1.6;
+        if (Math.abs(tx) > half - 2 || Math.abs(tz) > half - 2) continue;
+        if (!isClear(tx, tz, 1.1)) continue;
+        const gy = cityGroundY(tx, tz);
+        sampleTree(tx, tz, gy, 1.35 + rng() * 0.85, 2.8 + rng() * 1.8, 155);
+      }
+    }
+
+    // 3B. Hillside Forest Groves & Urban Park Clusters
+    let placedTrees = 0;
+    let tries = 0;
+    while (placedTrees < 210 && tries < 2200) {
+      tries++;
+      const tx = (rng() - 0.5) * (S - 4);
+      const tz = (rng() - 0.5) * (S - 4);
+      if (!isClear(tx, tz, 1.35)) continue;
+      const gy = cityGroundY(tx, tz);
+      // Prefer scenic mountain hills & waterfront park pockets
+      const isHill = gy > 2.8 || Math.abs(tz - riverZ(tx)) < riverHalfWidth(tx) + 9.5;
+      if (!isHill && rng() > 0.25) continue;
+      const rad = 1.45 + rng() * 1.45;
+      const th = 2.9 + rng() * 2.6;
+      sampleTree(tx, tz, gy, rad, th, 150);
+      placedTrees++;
+    }
+  }
+
+  /* ---- 4. RIVER WATER SURFACE (~23,000 points, aClass = 3) ---- */
+  {
+    const waterPts = 23000;
+    for (let i = 0; i < waterPts; i++) {
+      const wx = (rng() - 0.5) * S;
+      const rz = riverZ(wx);
+      const rw = riverHalfWidth(wx);
+      // Subtle airborne LiDAR scanline stripes across water
+      const across = (rng() * 2 - 1) * rw;
+      const wz = rz + across;
+      if (Math.abs(wz) > half) continue;
+      const wave = 0.08 * Math.sin(wx * 0.45 + wz * 0.62) + (rng() - 0.5) * 0.04;
+      const edgeFoam = smoothstep(rw * 0.72, rw, Math.abs(across)) * 0.22;
+      const inten = clamp(0.14 + edgeFoam + Math.abs(wave) * 1.2 + rng() * 0.09, 0.06, 0.48);
+      col.add(wx, Math.max(0.02, 0.08 + wave), wz, 3, inten, rng());
+    }
+  }
+
+  /* ---- 5. HIGH-RES GROUND, ROADS & REAL-DEM FOOTHILLS (remaining ~73,000 pts, aClass = 0) ---- */
+  {
+    const remaining = CONFIG.pointCount - col.count();
+    // 65% structured LiDAR scanline grid + 35% adaptive slope/road detail
+    const gridPts = Math.floor(remaining * 0.65);
+    const cols = Math.round(Math.sqrt(gridPts));
+    const step = S / cols;
+    for (let iz = 0; iz < cols; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const wx = -half + (ix + 0.15 + rng() * 0.70) * step;
+        const wz = -half + (iz + 0.15 + rng() * 0.70) * step;
+        const rz = riverZ(wx), rw = riverHalfWidth(wx);
+        if (Math.abs(wz - rz) < rw) continue;
+        const gy = cityGroundY(wx, wz);
+
+        // Urban street grid & painted lane markings reflected in LiDAR intensity!
+        const roadX = Math.abs(((wx + 60) % 14) - 7);
+        const roadZ = Math.abs(((wz + 60) % 14) - 7);
+        const onRoad = gy < 2.6 && (roadX < 1.35 || roadZ < 1.35);
+        const onLaneLine = onRoad && (roadX < 0.14 || roadZ < 0.14);
+        let inten;
+        if (onLaneLine) inten = 0.88 + rng() * 0.12;
+        else if (onRoad) inten = 0.22 + rng() * 0.12;
+        else if (gy > 3.2) inten = clamp(0.38 + (gy / 14) * 0.34 + (rng() - 0.5) * 0.14, 0.22, 0.85);
+        else inten = 0.42 + rng() * 0.18;
+
+        col.add(wx, gy, wz, 0, inten, rng());
+      }
+    }
+
+    // Fill remainder across hillside ridges & embankments so exact budget (~280,000) is reached
+    let guard = 0;
+    while (col.count() < CONFIG.pointCount && guard < 180000) {
+      guard++;
+      const wx = (rng() - 0.5) * S;
+      const wz = (rng() - 0.5) * S;
+      const rz = riverZ(wx), rw = riverHalfWidth(wx);
+      const distR = Math.abs(wz - rz);
+      if (distR < rw) {
+        // Occasional extra water glint
+        col.add(wx, 0.08 + (rng() - 0.5) * 0.05, wz, 3, 0.15 + rng() * 0.12, rng());
+        continue;
+      }
+      const gy = cityGroundY(wx, wz);
+      // Extra embankment highlight
+      const onBank = distR < rw + 2.4;
+      const inten = onBank ? (0.72 + rng() * 0.18) : clamp(0.36 + (gy / 16) * 0.36 + rng() * 0.14, 0.2, 0.86);
+      col.add(wx, gy, wz, 0, inten, rng());
+    }
+  }
+
+  const packed = col.finalize(88412026);
+  // Build landmark world coordinates
+  const landmarks = SCENES.city.landmarks.map(lm => ({
+    name: lm.name,
+    elevM: lm.elevM,
+    x: lm.x,
+    z: lm.z,
+    y: (lm.elevM / SCENES.city.elevMaxM) * maxY + 0.9,
+  }));
+
+  return {
+    ...packed,
+    elevMinM: SCENES.city.elevMinM,
+    elevMaxM: SCENES.city.elevMaxM,
+    worldMaxY: maxY,
+    isRealDem: dem.isReal,
+    badgeText: '示例数据',
+    badgeReal: false,
+    landmarks,
+    dem,
+  };
+}
+
+/* ---------- Scene B: Real AWS Terrarium DEM Mountain Point Cloud (280,000 Points) ---------- */
+function buildTerrainSceneData(dem) {
+  const S = CONFIG.worldSize;
+  const half = S * 0.5;
+  const maxY = SCENES.terrain.worldMaxY;
+  const col = createPointCollector(CONFIG.pointCount, S, maxY, CONFIG.probeGridRes);
+  const rng = makeRng(20269901);
+
+  const minH = dem.minH;
+  const maxH = Math.max(dem.maxH, minH + 40);
+  const spanH = maxH - minH;
+
+  // Map real elevation (meters) -> world Y [0.2 .. maxY]
+  const elevToY = h => 0.25 + ((h - minH) / spanH) * (maxY - 0.6);
+
+  // Sample elevation + slope magnitude at normalized (u, v)
+  function sampleElevSlope(u, v) {
+    const h = sampleDEMBilinear(dem, u, v);
+    const eps = 1 / (dem.res - 1);
+    const hx = sampleDEMBilinear(dem, Math.min(1, u + eps), v) - sampleDEMBilinear(dem, Math.max(0, u - eps), v);
+    const hz = sampleDEMBilinear(dem, u, Math.min(1, v + eps)) - sampleDEMBilinear(dem, u, Math.max(0, v - eps));
+    const slope = Math.hypot(hx, hz) / (spanH * 0.022);
+    return { h, norm: clamp((h - minH) / spanH, 0, 1), slope };
+  }
+
+  // Helper: convert real lng/lat -> world XZ on this DEM block
+  function lngLatToWorld(lng, lat) {
+    const [txf, tyf] = lngLatToTileFrac(lng, lat, dem.z);
+    const u = clamp((txf - dem.txMin) / dem.spanTiles, 0.04, 0.96);
+    const v = clamp((tyf - dem.tyMin) / dem.spanTiles, 0.04, 0.96);
+    return { u, v, x: (u - 0.5) * S, z: (v - 0.5) * S };
+  }
+
+  // Locate summit plateau & northern valley endpoints for Tianmen Alpine Cableway + Summit Temple
+  const summitPt = lngLatToWorld(110.479, 29.051);
+  const templePt = lngLatToWorld(110.470, 29.044);
+  const valleyPt = lngLatToWorld(110.483, 29.088);
+
+  /* ---- 1. 天门山高山客运索道 & 盘山道基础设施 (~15,000 points, aClass = 4) ---- */
+  {
+    const nTowers = 8;
+    const towerTops = [];
+    for (let i = 0; i <= nTowers; i++) {
+      const t = i / nTowers;
+      const u = valleyPt.u + (summitPt.u - valleyPt.u) * t;
+      const v = valleyPt.v + (summitPt.v - valleyPt.v) * t;
+      const x = (u - 0.5) * S;
+      const z = (v - 0.5) * S;
+      const gy = elevToY(sampleDEMBilinear(dem, u, v));
+      const th = i === 0 || i === nTowers ? 2.4 : (3.2 + Math.sin(t * Math.PI) * 1.4);
+      towerTops.push([x, gy + th, z]);
+
+      // Steel lattice pylon tower
+      for (let p = 0; p < 340; p++) {
+        const yf = rng();
+        const spread = (1 - yf * 0.65) * 0.85;
+        const corner = Math.floor(rng() * 4);
+        const cx = ((corner & 1) ? 1 : -1) * spread;
+        const cz = ((corner & 2) ? 1 : -1) * spread;
+        col.add(x + cx + (rng() - 0.5) * 0.14, gy + yf * th, z + cz + (rng() - 0.5) * 0.14, 4, 0.85 + rng() * 0.15, rng());
+      }
+      // Crossarm bar
+      for (let p = 0; p < 120; p++) {
+        const lat = (rng() - 0.5) * 2.8;
+        col.add(x + lat, gy + th, z + (rng() - 0.5) * 0.2, 4, 0.92 + rng() * 0.08, rng());
+      }
+    }
+
+    // Dual taut catenary haul/track cables + suspended cable cars!
+    for (let i = 0; i < nTowers; i++) {
+      const a = towerTops[i], b = towerTops[i + 1];
+      for (const side of [-0.95, 0.95]) {
+        for (let k = 0; k < 420; k++) {
+          const t = rng();
+          const sag = Math.sin(t * Math.PI) * 0.68;
+          const x = a[0] + (b[0] - a[0]) * t + side;
+          const y = a[1] + (b[1] - a[1]) * t - sag;
+          const z = a[2] + (b[2] - a[2]) * t;
+          col.add(x, y, z, 4, 0.93 + rng() * 0.07, rng());
+        }
+        // Suspended gondola cabin halfway along span
+        const mx = (a[0] + b[0]) * 0.5 + side;
+        const my = (a[1] + b[1]) * 0.5 - 1.15;
+        const mz = (a[2] + b[2]) * 0.5;
+        for (let c = 0; c < 85; c++) {
+          col.add(mx + (rng() - 0.5) * 0.85, my + (rng() - 0.5) * 0.72, mz + (rng() - 0.5) * 0.85, 4, 0.96, rng());
+        }
+      }
+    }
+
+    // Winding mountain road (99-bend Tianmen Avenue) sampled along terrain contour
+    for (let i = 0; i < 4200; i++) {
+      const t = rng();
+      const baseU = 0.58 + 0.18 * Math.sin(t * Math.PI * 5.2) * (1 - t * 0.45);
+      const baseV = 0.14 + t * 0.44;
+      const u = clamp(baseU + (rng() - 0.5) * 0.016, 0.03, 0.97);
+      const v = clamp(baseV + (rng() - 0.5) * 0.016, 0.03, 0.97);
+      const gy = elevToY(sampleDEMBilinear(dem, u, v)) + 0.18;
+      col.add((u - 0.5) * S, gy, (v - 0.5) * S, 4, 0.78 + rng() * 0.20, rng());
+    }
+  }
+
+  /* ---- 2. 山顶建筑群: 天门山寺 & 索道上下站 (~12,500 points, aClass = 1) ---- */
+  {
+    const addPavilion = (u, v, w, d, h, pts) => {
+      const cx = (u - 0.5) * S, cz = (v - 0.5) * S;
+      const gy = elevToY(sampleDEMBilinear(dem, u, v));
+      for (let i = 0; i < pts; i++) {
+        const r = rng();
+        let lx, ly, lz, inten;
+        if (r < 0.45) {
+          // Traditional pitched temple roof eaves
+          const rx = (rng() - 0.5) * w * 1.18;
+          const rz = (rng() - 0.5) * d * 1.18;
+          const ridge = 1 - Math.abs(rz) / (d * 0.62);
+          lx = rx; lz = rz;
+          ly = h * 0.58 + Math.max(0, ridge) * h * 0.48;
+          inten = 0.78 + rng() * 0.20;
+        } else {
+          // Courtyard walls
+          const s = Math.floor(rng() * 4);
+          const t = (rng() - 0.5) * 2;
+          lx = s < 2 ? t * w * 0.5 : (s === 2 ? w * 0.5 : -w * 0.5);
+          lz = s >= 2 ? t * d * 0.5 : (s === 0 ? d * 0.5 : -d * 0.5);
+          ly = rng() * h * 0.62;
+          inten = 0.62 + rng() * 0.24;
+        }
+        col.add(cx + lx, gy + ly, cz + lz, 1, inten, rng());
+      }
+    };
+    addPavilion(templePt.u, templePt.v, 5.4, 4.2, 3.0, 3400);
+    addPavilion(templePt.u + 0.045, templePt.v + 0.028, 4.2, 3.4, 2.4, 2400);
+    addPavilion(templePt.u - 0.042, templePt.v + 0.032, 3.8, 3.2, 2.2, 2200);
+    addPavilion(summitPt.u, summitPt.v, 4.8, 3.6, 2.6, 2400); // Upper cableway station
+    addPavilion(valleyPt.u, valleyPt.v, 5.6, 4.0, 2.6, 2100); // Lower cableway station
+  }
+
+  /* ---- 3. REAL DEM TERRAIN, KARST CLIFFS, SUBTROPICAL CANOPY & LISHUI RIVER (~252,500 pts) ---- */
+  {
+    // Pass 1: Dense primary airborne LiDAR swath grid across entire 256x256 real DEM
+    const primaryTarget = 192000;
+    const gSide = Math.round(Math.sqrt(primaryTarget));
+    for (let iz = 0; iz < gSide; iz++) {
+      for (let ix = 0; ix < gSide; ix++) {
+        const u = clamp((ix + 0.12 + rng() * 0.76) / gSide, 0.002, 0.998);
+        const v = clamp((iz + 0.12 + rng() * 0.76) / gSide, 0.002, 0.998);
+        const { h, norm, slope } = sampleElevSlope(u, v);
+        const wx = (u - 0.5) * S;
+        const wz = (v - 0.5) * S;
+        const wy = elevToY(h);
+
+        // Natural ASPRS terrain classification from real DEM elevation & slope
+        let cls = 0;
+        let inten = 0.48;
+        let yOff = 0;
+
+        if (norm < 0.085 && slope < 0.42) {
+          // Lishui Valley River water returns
+          cls = 3;
+          inten = 0.14 + rng() * 0.14;
+          yOff = 0.04 * (rng() - 0.5);
+        } else if (slope < 1.15 && norm > 0.10 && norm < 0.92 && fbm2(u * 15 + 1.7, v * 15 + 4.3, 3) > 0.36) {
+          // Dense forest canopy vs ground under-canopy multi-return
+          if (rng() < 0.42) {
+            cls = 2;
+            yOff = 0.45 + rng() * 1.15;
+            inten = 0.42 + rng() * 0.34;
+          } else {
+            cls = 0;
+            inten = 0.38 + norm * 0.24 + rng() * 0.16;
+          }
+        } else {
+          // Exposed sandstone karst cliffs & rocky ridges (bright laser reflectance!)
+          cls = 0;
+          inten = clamp(0.46 + clamp(slope * 0.24, 0, 0.42) + norm * 0.14 + (rng() - 0.5) * 0.12, 0.22, 0.98);
+        }
+
+        col.add(wx, wy + yOff, wz, cls, inten, rng());
+      }
+    }
+
+    // Pass 2: Adaptive steep-cliff & canopy crown reinforcement up to exact 280,000 points
+    let guard = 0;
+    while (col.count() < CONFIG.pointCount && guard < 220000) {
+      guard++;
+      const u = 0.005 + rng() * 0.99;
+      const v = 0.005 + rng() * 0.99;
+      const { h, norm, slope } = sampleElevSlope(u, v);
+      const wx = (u - 0.5) * S;
+      const wz = (v - 0.5) * S;
+      const wy = elevToY(h);
+
+      if (slope > 0.85) {
+        // Reinforce sheer karst cliff walls so steep faces stay solid and dramatic!
+        col.add(wx, wy + (rng() - 0.5) * 0.45, wz, 0, clamp(0.60 + slope * 0.18 + rng() * 0.14, 0.3, 0.98), rng());
+      } else if (norm < 0.088 && slope < 0.45) {
+        col.add(wx, wy + (rng() - 0.5) * 0.04, wz, 3, 0.15 + rng() * 0.14, rng());
+      } else if (norm > 0.11 && norm < 0.90) {
+        // Organic multi-return canopy tops
+        col.add(wx, wy + 0.55 + rng() * 1.35, wz, 2, 0.46 + rng() * 0.32, rng());
+      } else {
+        col.add(wx, wy, wz, 0, 0.48 + norm * 0.30 + rng() * 0.12, rng());
+      }
+    }
+  }
+
+  const packed = col.finalize(88419901);
+  const landmarks = SCENES.terrain.landmarks.map(lm => {
+    const p = lngLatToWorld(lm.lng, lm.lat);
+    const h = sampleDEMBilinear(dem, p.u, p.v);
+    return {
+      name: lm.name,
+      elevM: Math.round(h),
+      x: p.x,
+      z: p.z,
+      y: elevToY(h) + 1.6,
+    };
+  });
+
+  return {
+    ...packed,
+    elevMinM: Math.round(minH),
+    elevMaxM: Math.round(maxH),
+    worldMaxY: maxY,
+    isRealDem: dem.isReal,
+    badgeText: dem.isReal ? '实景 DEM' : '示例数据',
+    badgeReal: dem.isReal,
+    landmarks,
+    dem,
+  };
+}
+
+/* =====================================================================================
+   SECTION 4: SCENE, RENDERER, LIGHTS & METAL-SAFE POST-PROCESSING
+   ===================================================================================== */
+const stageEl = document.getElementById('stage');
+const scene = new THREE.Scene();
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: false,
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+stageEl.appendChild(renderer.domElement);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 900);
+camera.position.copy(SCENES.city.camPos);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.target.copy(SCENES.city.camTarget);
+controls.minDistance = 26;
+controls.maxDistance = 235;
+controls.maxPolarAngle = Math.PI * 0.482;
+controls.minPolarAngle = 0.12;
+controls.autoRotate = false;
+controls.autoRotateSpeed = 0.52;
+
+// Metal-Safe Default EffectComposer (NEVER pass HalfFloatType + samples:4!)
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.34, 0.30, 0.72
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Lights (for UAV mesh & subtle architectural frame accents)
+const ambientLight = new THREE.AmbientLight(0x88bbff, 0.85);
+scene.add(ambientLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+dirLight.position.set(45, 72, 50);
+scene.add(dirLight);
+const rimLight = new THREE.DirectionalLight(0x00e5ff, 0.70);
+rimLight.position.set(-55, 38, -42);
+scene.add(rimLight);
+
+// Radial studio backdrop gradient texture (updated per theme)
+function makeBackdropTexture(topHex, botHex) {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 512;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, topHex);
+  g.addColorStop(0.55, botHex);
+  g.addColorStop(1, botHex);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/* =====================================================================================
+   SECTION 5: LAYERS (GPU Point Cloud Shader, Survey Grid, Slice Rails, UAV & Laser Fan)
+   ===================================================================================== */
+const state = {
+  sceneKey: ['city', 'terrain'].includes(QS.get('scene')) ? QS.get('scene') : CONFIG.defaultScene,
+  colorMode: ['elevation', 'classification', 'intensity'].includes(QS.get('mode')) ? QS.get('mode') : CONFIG.defaultMode,
+  themeKey: THEMES[QS.get('theme')] ? QS.get('theme') : (THEMES[readStoredTheme()] ? readStoredTheme() : CONFIG.defaultTheme),
+  pointSize: clamp(parseFloat(QS.get('size')) || CONFIG.defaultPointSize, 1.0, 4.0),
+  density: clamp(parseInt(QS.get('density'), 10) || CONFIG.defaultDensity, 30, 100),
+  sliceMin: 0.0,
+  sliceMax: 1.0,
+  scanActive: QS.get('scan') !== '0',
+  showUav: QS.get('uav') !== '0',
+  autoRotate: false,
+  classVis: [1, 1, 1, 1, 1],
+  activeData: null,
+  bloomEnabled: true,
+};
+
+// Shared point-cloud shader uniforms
+const pcUniforms = {
+  uTime: { value: 0 },
+  uPointSize: { value: state.pointSize },
+  uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+  uColorMode: { value: 0 },
+  uSliceMin: { value: 0.0 },
+  uSliceMax: { value: 1.0 },
+  uScanActive: { value: 1.0 },
+  uUavPos: { value: new THREE.Vector3(0, 32, 0) },
+  uUavDir: { value: new THREE.Vector2(1, 0) },
+  uPulseOrigin: { value: new THREE.Vector2(0, 0) },
+  uPulseRadius: { value: 0.0 },
+  uIsLight: { value: 0.0 },
+  uClassVis: { value: [1, 1, 1, 1, 1] },
+  uElevRamp: { value: Array.from({ length: 5 }, () => new THREE.Color()) },
+  uClassColors: { value: Array.from({ length: 5 }, () => new THREE.Color()) },
+  uIntTint: { value: Array.from({ length: 4 }, () => new THREE.Color()) },
+  uScanColor: { value: new THREE.Color('#6ef7ff') },
+  uSliceColor: { value: new THREE.Color('#ffd23f') },
+  uFogColor: { value: new THREE.Color('#030e22') },
+  uFogNear: { value: 145.0 },
+  uFogFar: { value: 365.0 },
+};
+
+function createPointCloudMaterial() {
+  // 100% Apple Metal / WebGL2 safe GLSL:
+  // - ZERO pow(x, y) on x <= 0 (only quadratic/smoothstep/clamped ops)
+  // - ZERO raw fwidth() divisions, ZERO atan(0, 0)
+  // - Clamped HDR colors to prevent NaN or washed-out bloom
+  const vertexShader = /* glsl */ `
+    attribute float aElev;
+    attribute float aClass;
+    attribute float aIntensity;
+    attribute float aJitter;
+
+    uniform float uTime;
+    uniform float uPointSize;
+    uniform float uPixelRatio;
+    uniform float uColorMode;
+    uniform float uSliceMin;
+    uniform float uSliceMax;
+    uniform float uScanActive;
+    uniform vec3 uUavPos;
+    uniform vec2 uUavDir;
+    uniform vec2 uPulseOrigin;
+    uniform float uPulseRadius;
+    uniform float uIsLight;
+    uniform float uClassVis[5];
+    uniform vec3 uElevRamp[5];
+    uniform vec3 uClassColors[5];
+    uniform vec3 uIntTint[4];
+    uniform vec3 uScanColor;
+    uniform vec3 uSliceColor;
+    uniform vec3 uFogColor;
+    uniform float uFogNear;
+    uniform float uFogFar;
+
+    varying vec3 vColor;
+    varying float vScan;
+    varying float vFog;
+    varying float vLight;
+
+    vec3 sampleElevRamp(float t) {
+      float x = clamp(t, 0.0, 1.0) * 4.0;
+      if (x < 1.0) return mix(uElevRamp[0], uElevRamp[1], x);
+      if (x < 2.0) return mix(uElevRamp[1], uElevRamp[2], x - 1.0);
+      if (x < 3.0) return mix(uElevRamp[2], uElevRamp[3], x - 2.0);
+      return mix(uElevRamp[3], uElevRamp[4], x - 3.0);
+    }
+
+    vec3 sampleIntensityRamp(float t) {
+      float x = clamp(t, 0.0, 1.0) * 3.0;
+      if (x < 1.0) return mix(uIntTint[0], uIntTint[1], x);
+      if (x < 2.0) return mix(uIntTint[1], uIntTint[2], x - 1.0);
+      return mix(uIntTint[2], uIntTint[3], x - 2.0);
+    }
+
+    vec3 pickClassColor(float c) {
+      if (c < 0.5) return uClassColors[0];
+      if (c < 1.5) return uClassColors[1];
+      if (c < 2.5) return uClassColors[2];
+      if (c < 3.5) return uClassColors[3];
+      return uClassColors[4];
+    }
+
+    float pickClassVis(float c) {
+      if (c < 0.5) return uClassVis[0];
+      if (c < 1.5) return uClassVis[1];
+      if (c < 2.5) return uClassVis[2];
+      if (c < 3.5) return uClassVis[3];
+      return uClassVis[4];
+    }
+
+    void main() {
+      // Elevation slicing & per-class visibility culling
+      float vis = pickClassVis(aClass);
+      if (vis < 0.5 || aElev < uSliceMin || aElev > uSliceMax) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        vColor = vec3(0.0);
+        vScan = 0.0;
+        vFog = 1.0;
+        vLight = uIsLight;
+        return;
+      }
+
+      vec3 pos = position;
+
+      // Subtle living shimmer on water returns
+      if (aClass > 2.5 && aClass < 3.5) {
+        pos.y += sin(uTime * 1.9 + pos.x * 0.35 + pos.z * 0.42 + aJitter * 6.28) * 0.045;
+      }
+
+      // Dual LiDAR Scan Wave: (1) UAV laser fan swath + (2) expanding radial pulse ring
+      float scanBoost = 0.0;
+      if (uScanActive > 0.5) {
+        vec2 rel = pos.xz - uUavPos.xz;
+        vec2 fwd = uUavDir;
+        vec2 right = vec2(-fwd.y, fwd.x);
+        float along = dot(rel, fwd);
+        float crossTrack = abs(dot(rel, right));
+        float swathLine = smoothstep(2.6, 0.0, abs(along)) * smoothstep(28.0, 16.0, crossTrack);
+
+        float dRad = length(pos.xz - uPulseOrigin);
+        float ring = smoothstep(4.2, 0.0, abs(dRad - uPulseRadius)) * smoothstep(86.0, 18.0, uPulseRadius);
+        scanBoost = clamp(swathLine * 0.95 + ring * 0.72, 0.0, 1.15);
+      }
+
+      // Razor highlight right along active upper/lower elevation slice planes
+      float hiActive = step(0.005, 1.0 - uSliceMax);
+      float loActive = step(0.005, uSliceMin);
+      float cutGlow = clamp(
+        hiActive * smoothstep(0.022, 0.0, abs(aElev - uSliceMax)) +
+        loActive * smoothstep(0.022, 0.0, abs(aElev - uSliceMin)),
+        0.0, 1.0
+      );
+
+      // Gentle laser-return vertical pop when wave passes
+      pos.y += scanBoost * 0.24;
+
+      // Base color per mode
+      vec3 baseCol;
+      if (uColorMode < 0.5) {
+        // Mode 0: Spectral Elevation Gradient with perceptual lift so all 5 stops shine vividly
+        float e = clamp(aElev, 0.0, 1.0);
+        float ec = mix(e, sqrt(e), 0.38);
+        baseCol = sampleElevRamp(ec);
+        float texMod = mix(0.66 + 0.34 * aIntensity, 0.78 + 0.24 * aIntensity, uIsLight);
+        baseCol *= texMod;
+        // Subtle warm highlight on bridge cables & high towers
+        if (aClass > 3.5) {
+          baseCol = mix(baseCol, uElevRamp[3], 0.26);
+        }
+      } else if (uColorMode < 1.5) {
+        // Mode 1: ASPRS 地物分类 + crisp 3D height & reflectance shading
+        baseCol = pickClassColor(aClass);
+        float shade = mix(0.60 + 0.34 * aIntensity + 0.16 * aElev, 0.76 + 0.24 * aIntensity + 0.12 * aElev, uIsLight);
+        baseCol *= shade;
+      } else {
+        // Mode 2: High-contrast LiDAR Return Intensity (razor-sharp architectural returns)
+        float ic = smoothstep(0.08, 0.96, aIntensity);
+        baseCol = sampleIntensityRamp(ic);
+        baseCol *= mix(0.86, 1.0, uIsLight);
+      }
+
+      // Apply scan wave glow — ONLY scanned points cross bloom threshold (>0.94) for crisp non-hazy glow!
+      float scanGlowStrength = mix(0.76, 0.50, uIsLight);
+      vec3 litCol = mix(baseCol, uScanColor * mix(1.18, 0.95, uIsLight), clamp(scanBoost * scanGlowStrength, 0.0, 0.85));
+      litCol += uScanColor * (scanBoost * scanBoost * mix(0.32, 0.05, uIsLight));
+
+      // Apply elevation slice-rim highlight
+      litCol = mix(litCol, uSliceColor * mix(1.22, 0.95, uIsLight), cutGlow * 0.84);
+
+      // Distance fog
+      vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+      float dist = max(-mvPosition.z, 8.0);
+      float fogFactor = smoothstep(uFogNear, uFogFar, dist);
+
+      vColor = clamp(litCol, vec3(0.0), vec3(1.55));
+      vScan = clamp(scanBoost + cutGlow * 0.85, 0.0, 1.25);
+      vFog = fogFactor;
+      vLight = uIsLight;
+
+      // Perspective-scaled point size with class & scan emphasis (crisp pinpoint optics)
+      float classBoost = (aClass > 3.5) ? 1.12 : ((aClass > 0.5 && aClass < 1.5) ? 1.04 : 1.0);
+      float sz = uPointSize * uPixelRatio * (80.0 / dist) * (0.86 + 0.26 * aJitter) * classBoost;
+      sz *= (1.0 + scanBoost * 0.34 + cutGlow * 0.28);
+      gl_PointSize = clamp(sz, 1.05 * uPixelRatio, 11.0 * uPixelRatio);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `;
+
+  const fragmentShader = /* glsl */ `
+    uniform vec3 uFogColor;
+
+    varying vec3 vColor;
+    varying float vScan;
+    varying float vFog;
+    varying float vLight;
+
+    void main() {
+      vec2 c = gl_PointCoord - vec2(0.5);
+      float r2 = dot(c, c);
+      if (r2 > 0.25) discard;
+
+      // Crisp optical laser dot profile (tight core + clean anti-aliased edge)
+      float core = smoothstep(0.25, 0.04, r2);
+      float edge = smoothstep(0.25, 0.14, r2);
+
+      vec3 col = vColor;
+      // Add luminous specular center ONLY on scan-wave or slice-rim hit points (zero white wash on normal points!)
+      float coreLift = vScan * mix(0.24, 0.05, vLight);
+      col += vec3(coreLift * core);
+
+      col = mix(col, uFogColor, vFog * 0.88);
+      float alpha = edge * mix(0.94, 0.96, vLight) * (1.0 - vFog * 0.82);
+      if (alpha < 0.05) discard;
+      gl_FragColor = vec4(col, alpha);
+    }
+  `;
+
+  return new THREE.ShaderMaterial({
+    uniforms: pcUniforms,
+    vertexShader,
+    fragmentShader,
+    transparent: false,
+    depthTest: true,
+    depthWrite: true,
+  });
+}
+
+const pointCloudMaterial = createPointCloudMaterial();
+let pointCloudMesh = null;
+
+/* ---------- Engineering Survey Base Grid, Corner Volume Frame & Slice Rails ---------- */
+const envGroup = new THREE.Group();
+scene.add(envGroup);
+
+let floorGridMajor = null;
+let floorGridMinor = null;
+let frameLines = null;
+let sliceFrameLo = null;
+let sliceFrameHi = null;
+
+function buildSurveyEnvironment() {
+  const S = CONFIG.worldSize;
+  const half = S * 0.5;
+
+  // Base floor minor + major grids
+  floorGridMinor = new THREE.GridHelper(S + 8, 48, 0x1b5d99, 0x0b294d);
+  floorGridMinor.position.y = -0.35;
+  floorGridMinor.material.transparent = true;
+  floorGridMinor.material.opacity = 0.26;
+  envGroup.add(floorGridMinor);
+
+  floorGridMajor = new THREE.GridHelper(S + 8, 12, 0x29b6f6, 0x1b5d99);
+  floorGridMajor.position.y = -0.32;
+  floorGridMajor.material.transparent = true;
+  floorGridMajor.material.opacity = 0.42;
+  envGroup.add(floorGridMajor);
+
+  // Subtle corner precision bracket lines outlining the base LiDAR survey footprint
+  const bLen = 8.5, vH = 6.2;
+  const pts = [];
+  const corners = [[-half, -half], [half, -half], [half, half], [-half, half]];
+  for (const [cx, cz] of corners) {
+    const sx = cx < 0 ? 1 : -1;
+    const sz = cz < 0 ? 1 : -1;
+    // Bottom corner L
+    pts.push(cx, -0.3, cz, cx + sx * bLen, -0.3, cz);
+    pts.push(cx, -0.3, cz, cx, -0.3, cz + sz * bLen);
+    // Low vertical survey datum pillar ticks
+    pts.push(cx, -0.3, cz, cx, vH, cz);
+  }
+  const fGeo = new THREE.BufferGeometry();
+  fGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const fMat = new THREE.LineBasicMaterial({ color: 0x29b6f6, transparent: true, opacity: 0.42 });
+  frameLines = new THREE.LineSegments(fGeo, fMat);
+  envGroup.add(frameLines);
+
+  // Moving horizontal slice-plane indicator frames (visible whenever sliceMin > 0 or sliceMax < 1)
+  const makeRectLoop = () => {
+    const p = [
+      -half, 0, -half, half, 0, -half,
+      half, 0, -half, half, 0, half,
+      half, 0, half, -half, 0, half,
+      -half, 0, half, -half, 0, -half,
+    ];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    const m = new THREE.LineBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.78 });
+    const l = new THREE.LineSegments(g, m);
+    l.visible = false;
+    return l;
+  };
+  sliceFrameLo = makeRectLoop();
+  sliceFrameHi = makeRectLoop();
+  envGroup.add(sliceFrameLo, sliceFrameHi);
+}
+buildSurveyEnvironment();
+
+/* ---------- Airborne LiDAR Survey UAV + Volumetric Laser Fan Swath + Flight Track ---------- */
+const uavGroup = new THREE.Group();
+scene.add(uavGroup);
+
+const uavCraft = new THREE.Group();
+uavGroup.add(uavCraft);
+
+const uavRotors = [];
+let uavBodyMat, uavAccentMat, uavFanMat, uavTrackMat;
+const fanUniforms = {
+  uTime: { value: 0 },
+  uColor: { value: new THREE.Color('#00e5ff') },
+  uOpacity: { value: 0.36 },
+};
+
+function createUavSystem() {
+  uavBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2f4ff, roughness: 0.32, metalness: 0.55 });
+  uavAccentMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
+
+  // Sleek central fuselage & dorsal GPS dome
+  const body = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 1), uavBodyMat);
+  body.scale.set(1.25, 0.42, 1.55);
+  uavCraft.add(body);
+
+  const ringAccent = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.07, 8, 28), uavAccentMat);
+  ringAccent.rotation.x = Math.PI * 0.5;
+  uavCraft.add(ringAccent);
+
+  // Underbelly cylindrical LiDAR laser turret pod
+  const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.62, 16), uavBodyMat);
+  pod.position.y = -0.45;
+  uavCraft.add(pod);
+  const emitter = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), uavAccentMat);
+  emitter.position.y = -0.72;
+  uavCraft.add(emitter);
+
+  // 4 carbon quadrotor arms + glowing spinning rotor rings
+  const armAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75];
+  for (const ang of armAngles) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.5, 8), uavBodyMat);
+    arm.rotation.z = Math.PI * 0.5;
+    arm.rotation.y = -ang;
+    arm.position.set(Math.cos(ang) * 1.25, 0.08, Math.sin(ang) * 1.25);
+    uavCraft.add(arm);
+
+    const rotorHolder = new THREE.Group();
+    rotorHolder.position.set(Math.cos(ang) * 2.35, 0.22, Math.sin(ang) * 2.35);
+    const guard = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.055, 8, 24), uavAccentMat);
+    guard.rotation.x = Math.PI * 0.5;
+    rotorHolder.add(guard);
+
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.03, 0.14), uavBodyMat);
+    const blade2 = blade.clone();
+    blade2.rotation.y = Math.PI * 0.5;
+    rotorHolder.add(blade, blade2);
+
+    uavCraft.add(rotorHolder);
+    uavRotors.push(rotorHolder);
+  }
+
+  // Translucent sweeping Laser Fan Swath Cone (flat fan triangle projected down from LiDAR emitter!)
+  // Width 48 units across-track (X), length 32 units down (-Y), thin along-track (Z)
+  const fanGeo = new THREE.BufferGeometry();
+  const fanH = 31.5;
+  const fanHalfW = 24.5;
+  // Build two slightly angled fan sheets forming a volumetric laser wedge
+  const verts = new Float32Array([
+    // Front sheet
+    0, -0.7, 0,   -fanHalfW, -fanH,  0.9,   fanHalfW, -fanH,  0.9,
+    // Back sheet
+    0, -0.7, 0,    fanHalfW, -fanH, -0.9,  -fanHalfW, -fanH, -0.9,
+  ]);
+  const uvs = new Float32Array([
+    0.5, 0.0,   0.0, 1.0,   1.0, 1.0,
+    0.5, 0.0,   1.0, 1.0,   0.0, 1.0,
+  ]);
+  fanGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  fanGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+
+  uavFanMat = new THREE.ShaderMaterial({
+    uniforms: fanUniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        // Horizontal laser ray striations fanning across swath width
+        float xNorm = (vUv.x - 0.5) * 2.0;
+        float rays = 0.42 + 0.58 * sin(xNorm * 44.0 + sin(uTime * 3.5) * 3.0);
+        float pulse = 0.78 + 0.22 * sin(vUv.y * 28.0 - uTime * 10.0);
+        float edgeFade = smoothstep(1.0, 0.58, abs(xNorm));
+        float topFade = smoothstep(0.0, 0.06, vUv.y);
+        float botFade = smoothstep(1.0, 0.48, vUv.y);
+        float a = edgeFade * topFade * (0.18 + 0.82 * botFade) * rays * pulse * uOpacity;
+        // Delicate laser rim along outer fan edges
+        float rim = smoothstep(0.88, 0.99, abs(xNorm)) * topFade * botFade * uOpacity * 1.15;
+        gl_FragColor = vec4(uColor * (0.95 + rim * 0.5), clamp(a + rim * 0.42, 0.0, 0.46));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const fanMesh = new THREE.Mesh(fanGeo, uavFanMat);
+  uavCraft.add(fanMesh);
+
+  // Subtle dashed figure-8 flight track overhead
+  const trackPts = [];
+  const trackN = 160;
+  for (let i = 0; i <= trackN; i++) {
+    const t = (i / trackN) * Math.PI * 2;
+    trackPts.push(new THREE.Vector3(Math.sin(t) * 34, 32.5, Math.sin(t * 2) * 18));
+  }
+  const trackGeo = new THREE.BufferGeometry().setFromPoints(trackPts);
+  uavTrackMat = new THREE.LineDashedMaterial({
+    color: 0x00e5ff, dashSize: 2.2, gapSize: 1.6, transparent: true, opacity: 0.34,
+  });
+  const trackLine = new THREE.Line(trackGeo, uavTrackMat);
+  trackLine.computeLineDistances();
+  uavGroup.add(trackLine);
+}
+createUavSystem();
+
+/* ---------- 3D Hover Laser Probe Reticle ---------- */
+const probeGroup = new THREE.Group();
+probeGroup.visible = false;
+scene.add(probeGroup);
+
+const probeRingMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide, transparent: true, opacity: 0.90 });
+const probeRing = new THREE.Mesh(new THREE.RingGeometry(0.65, 1.05, 28), probeRingMat);
+probeRing.rotation.x = -Math.PI * 0.5;
+probeGroup.add(probeRing);
+
+const probeDot = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), probeRingMat);
+probeGroup.add(probeDot);
+
+const probeStemGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 5.2, 0)]);
+const probeStemMat = new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.72 });
+const probeStem = new THREE.Line(probeStemGeo, probeStemMat);
+probeGroup.add(probeStem);
+
+/* =====================================================================================
+   SECTION 6: THEME & SCENE MANAGEMENT + INTERACTION
+   ===================================================================================== */
+const el = {
+  titleCard: document.getElementById('titleCard'),
+  dataBadge: document.getElementById('dataBadge'),
+  sceneSub: document.getElementById('sceneSub'),
+  coordSub: document.getElementById('coordSub'),
+  kpiPoints: document.getElementById('kpiPoints'),
+  kpiDensity: document.getElementById('kpiDensity'),
+  kpiRange: document.getElementById('kpiRange'),
+  legendTitle: document.getElementById('legendTitle'),
+  legendNote: document.getElementById('legendNote'),
+  rampWrap: document.getElementById('rampWrap'),
+  rampBar: document.getElementById('rampBar'),
+  rampSliceMaskLo: document.getElementById('rampSliceMaskLo'),
+  rampSliceMaskHi: document.getElementById('rampSliceMaskHi'),
+  rampMin: document.getElementById('rampMin'),
+  rampMid: document.getElementById('rampMid'),
+  rampMax: document.getElementById('rampMax'),
+  rampTags: document.getElementById('rampTags'),
+  classList: document.getElementById('classList'),
+  sourceFoot: document.getElementById('sourceFoot'),
+  sliceFoot: document.getElementById('sliceFoot'),
+  modeTag: document.getElementById('modeTag'),
+  sizeSlider: document.getElementById('sizeSlider'),
+  sizeVal: document.getElementById('sizeVal'),
+  densitySlider: document.getElementById('densitySlider'),
+  densityVal: document.getElementById('densityVal'),
+  sliceMinSlider: document.getElementById('sliceMinSlider'),
+  sliceMinVal: document.getElementById('sliceMinVal'),
+  sliceMaxSlider: document.getElementById('sliceMaxSlider'),
+  sliceMaxVal: document.getElementById('sliceMaxVal'),
+  btnResetSlice: document.getElementById('btnResetSlice'),
+  uavStatusText: document.getElementById('uavStatusText'),
+  teleAlt: document.getElementById('teleAlt'),
+  teleSwath: document.getElementById('teleSwath'),
+  probeLabel: document.getElementById('probeLabel'),
+  probeReadout: document.getElementById('probeReadout'),
+  btnScan: document.getElementById('btnScan'),
+  btnUav: document.getElementById('btnUav'),
+  btnRotate: document.getElementById('btnRotate'),
+  btnReset: document.getElementById('btnReset'),
+  btnShot: document.getElementById('btnShot'),
+  btnRec: document.getElementById('btnRec'),
+  labels: document.getElementById('labels'),
+  tooltip: document.getElementById('tooltip'),
+  toast: document.getElementById('toast'),
+  loading: document.getElementById('loading'),
+  loadText: document.getElementById('loadText'),
+  loadSub: document.getElementById('loadSub'),
+};
+
+let toastTimer = null;
+function showToast(msg) {
+  el.toast.textContent = msg;
+  el.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2200);
+}
+
+function formatElevM(frac) {
+  const d = state.activeData;
+  if (!d) return '-- m';
+  const m = Math.round(d.elevMinM + frac * (d.elevMaxM - d.elevMinM));
+  return `${m.toLocaleString('zh-CN')} m`;
+}
+
+function updateKPIs() {
+  const d = state.activeData;
+  const sDef = SCENES[state.sceneKey];
+  if (!d) return;
+  const drawCount = Math.floor(d.count * (state.density / 100));
+  if (pointCloudMesh) {
+    pointCloudMesh.geometry.setDrawRange(0, drawCount);
+  }
+  el.kpiPoints.textContent = drawCount.toLocaleString('zh-CN');
+  // Display realistic airborne LiDAR density (pts/m²) scaled with density slider
+  const baseDens = state.sceneKey === 'city' ? 44.8 : 18.6;
+  const curDens = (baseDens * (state.density / 100)).toFixed(1);
+  el.kpiDensity.innerHTML = `${esc(curDens)}<small>点/m²</small>`;
+  el.kpiRange.innerHTML = `${esc(d.elevMinM.toLocaleString('zh-CN'))}–${esc(d.elevMaxM.toLocaleString('zh-CN'))}<small>m</small>`;
+  el.teleAlt.textContent = `${sDef.uavAltM.toLocaleString('zh-CN')} m`;
+  el.teleSwath.textContent = `${sDef.swathM.toLocaleString('zh-CN')} m`;
+}
+
+function updateSliceUI() {
+  const d = state.activeData;
+  pcUniforms.uSliceMin.value = state.sliceMin;
+  pcUniforms.uSliceMax.value = state.sliceMax;
+
+  el.sliceMinSlider.value = Math.round(state.sliceMin * 100);
+  el.sliceMaxSlider.value = Math.round(state.sliceMax * 100);
+  el.sliceMinVal.textContent = formatElevM(state.sliceMin);
+  el.sliceMaxVal.textContent = formatElevM(state.sliceMax);
+
+  el.rampSliceMaskLo.style.width = `${(state.sliceMin * 100).toFixed(1)}%`;
+  el.rampSliceMaskHi.style.width = `${((1 - state.sliceMax) * 100).toFixed(1)}%`;
+
+  const isSliced = state.sliceMin > 0.005 || state.sliceMax < 0.995;
+  el.sliceFoot.textContent = isSliced
+    ? `${Math.round(d ? d.elevMinM + state.sliceMin * (d.elevMaxM - d.elevMinM) : 0)}–${Math.round(d ? d.elevMinM + state.sliceMax * (d.elevMaxM - d.elevMinM) : 368)}m`
+    : '全高程';
+
+  const maxY = d ? d.worldMaxY : 28;
+  sliceFrameLo.visible = state.sliceMin > 0.005;
+  sliceFrameLo.position.y = state.sliceMin * maxY;
+  sliceFrameHi.visible = state.sliceMax < 0.995;
+  sliceFrameHi.position.y = state.sliceMax * maxY;
+}
+
+function updateLegendUI() {
+  const th = THEMES[state.themeKey];
+  const d = state.activeData;
+  const minM = d ? d.elevMinM : 0;
+  const maxM = d ? d.elevMaxM : 368;
+  const midM = Math.round((minM + maxM) * 0.5);
+
+  if (state.colorMode === 'elevation') {
+    el.legendTitle.textContent = '高程分层设色';
+    el.legendNote.textContent = '5 阶光谱梯度';
+    el.modeTag.textContent = '高程光谱';
+    el.rampWrap.style.display = 'block';
+    el.classList.style.display = 'none';
+    el.rampBar.style.background = `linear-gradient(90deg, ${th.elevRamp.join(', ')})`;
+    el.rampMin.textContent = `${minM.toLocaleString('zh-CN')} m`;
+    el.rampMid.textContent = `${midM.toLocaleString('zh-CN')} m`;
+    el.rampMax.textContent = `${maxM.toLocaleString('zh-CN')} m`;
+    el.rampTags.innerHTML = state.sceneKey === 'city'
+      ? '<span>滨江水面</span><span>城市中层</span><span>超高塔冠</span>'
+      : '<span>峡谷河床</span><span>山腰林带</span><span>天门峰顶</span>';
+  } else if (state.colorMode === 'classification') {
+    el.legendTitle.textContent = 'ASPRS 地物分类';
+    el.legendNote.textContent = '点击筛选显示';
+    el.modeTag.textContent = 'ASPRS 分类';
+    el.rampWrap.style.display = 'none';
+    el.classList.style.display = 'flex';
+    const total = d ? Math.max(d.count, 1) : 1;
+    el.classList.innerHTML = ASPRS_CLASSES.map((c, idx) => {
+      const cnt = d ? d.classCounts[idx] : 0;
+      const pct = ((cnt / total) * 100).toFixed(1);
+      const col = th.classColors[idx];
+      const off = state.classVis[idx] < 0.5 ? ' off' : '';
+      return `<button type="button" class="cls-row${off}" data-cls="${idx}">
+        <span class="cls-left"><span class="cls-dot" style="background:${esc(col)};color:${esc(col)}"></span>${esc(c.name)}</span>
+        <span class="cls-pct">${esc(pct)}%</span>
+      </button>`;
+    }).join('');
+  } else {
+    el.legendTitle.textContent = '激光反射强度';
+    el.legendNote.textContent = '单波段回波';
+    el.modeTag.textContent = '回波强度';
+    el.rampWrap.style.display = 'block';
+    el.classList.style.display = 'none';
+    el.rampBar.style.background = `linear-gradient(90deg, ${th.intensityTint.join(', ')})`;
+    el.rampMin.textContent = '0%';
+    el.rampMid.textContent = '50%';
+    el.rampMax.textContent = '100%';
+    el.rampTags.innerHTML = '<span>水体/沥青</span><span>植被/岩体</span><span>幕墙/标线</span>';
+  }
+}
+
+function setColorMode(mode) {
+  if (!['elevation', 'classification', 'intensity'].includes(mode)) return;
+  state.colorMode = mode;
+  pcUniforms.uColorMode.value = mode === 'elevation' ? 0 : (mode === 'classification' ? 1 : 2);
+  document.querySelectorAll('#ctrlPanel .seg-btn[data-mode]').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.mode === mode);
+  });
+  updateLegendUI();
+}
+
+let bgTexture = null;
+function applyTheme(key) {
+  const th = THEMES[key] || THEMES['tech-blue'];
+  state.themeKey = th.key;
+  writeStoredTheme(th.key);
+
+  const root = document.documentElement;
+  root.classList.toggle('light-ui', !!th.light);
+  root.style.setProperty('--bg0', th.bgGrad[0]);
+  root.style.setProperty('--bg1', th.bgGrad[1]);
+  root.style.setProperty('--fg', th.fg);
+  root.style.setProperty('--muted', th.muted);
+  root.style.setProperty('--accent', th.accent);
+  root.style.setProperty('--accent2', th.accent2);
+  root.style.setProperty('--hl', th.hl);
+
+  // Scene background gradient & fog
+  if (bgTexture) bgTexture.dispose();
+  bgTexture = makeBackdropTexture(th.bgGrad[0], th.bgGrad[1]);
+  scene.background = bgTexture;
+  scene.fog = new THREE.Fog(th.fog.color, th.fog.near, th.fog.far);
+
+  // Update point cloud uniforms
+  pcUniforms.uIsLight.value = th.light ? 1.0 : 0.0;
+  th.elevRamp.forEach((hex, i) => pcUniforms.uElevRamp.value[i].set(hex));
+  th.classColors.forEach((hex, i) => pcUniforms.uClassColors.value[i].set(hex));
+  th.intensityTint.forEach((hex, i) => pcUniforms.uIntTint.value[i].set(hex));
+  pcUniforms.uScanColor.value.set(th.scanColor);
+  pcUniforms.uSliceColor.value.set(th.sliceColor);
+  pcUniforms.uFogColor.value.set(th.fog.color);
+  pcUniforms.uFogNear.value = th.fog.near;
+  pcUniforms.uFogFar.value = th.fog.far;
+
+  // Update survey grid, corner frame, slice rails & UAV materials
+  floorGridMinor.material.color.set(th.gridMinor);
+  floorGridMinor.material.opacity = th.light ? 0.45 : 0.28;
+  floorGridMajor.material.color.set(th.gridMajor);
+  floorGridMajor.material.opacity = th.light ? 0.55 : 0.44;
+  frameLines.material.color.set(th.frameColor);
+  frameLines.material.opacity = th.light ? 0.48 : 0.40;
+  sliceFrameLo.material.color.set(th.sliceColor);
+  sliceFrameHi.material.color.set(th.sliceColor);
+
+  uavBodyMat.color.set(th.uavBody);
+  uavAccentMat.color.set(th.uavAccent);
+  uavTrackMat.color.set(th.uavAccent);
+  uavTrackMat.opacity = th.light ? 0.44 : 0.34;
+
+  fanUniforms.uColor.value.set(th.fanColor);
+  fanUniforms.uOpacity.value = th.light ? 0.18 : 0.22;
+  uavFanMat.blending = th.light ? THREE.NormalBlending : THREE.AdditiveBlending;
+  uavFanMat.needsUpdate = true;
+
+  probeRingMat.color.set(th.accent);
+  probeStemMat.color.set(th.accent);
+
+  // Bloom setup — bypass composer completely in minimal-light!
+  if (th.bloom) {
+    state.bloomEnabled = true;
+    bloomPass.strength = th.bloom.strength;
+    bloomPass.radius = th.bloom.radius;
+    bloomPass.threshold = th.bloom.threshold;
+    renderer.toneMappingExposure = 1.05;
+  } else {
+    state.bloomEnabled = false;
+    renderer.toneMappingExposure = 1.0;
+  }
+
+  document.querySelectorAll('#ctrlPanel .theme-btn').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.theme === th.key);
+  });
+  updateLegendUI();
+}
+
+/* ---------- Landmark 3D Projected Pins ---------- */
+let landmarkDomItems = [];
+function rebuildLandmarks(landmarks) {
+  el.labels.innerHTML = '';
+  landmarkDomItems = landmarks.map(lm => {
+    const node = document.createElement('div');
+    node.className = 'geo-pin';
+    node.innerHTML = `<div class="pill"><span class="dot"></span>${esc(lm.name)} <em>${esc(lm.elevM.toLocaleString('zh-CN'))}m</em></div><div class="stem"></div>`;
+    el.labels.appendChild(node);
+    return { node, pos: new THREE.Vector3(lm.x, lm.y, lm.z) };
+  });
+}
+
+const projVec = new THREE.Vector3();
+function updateLandmarkPositions() {
+  const w = window.innerWidth, h = window.innerHeight;
+  for (let i = 0; i < landmarkDomItems.length; i++) {
+    const item = landmarkDomItems[i];
+    projVec.copy(item.pos).project(camera);
+    if (projVec.z > 1 || projVec.z < -1) {
+      item.node.style.display = 'none';
+      continue;
+    }
+    const sx = (projVec.x * 0.5 + 0.5) * w;
+    const sy = (-projVec.y * 0.5 + 0.5) * h;
+    // Hide pins cleanly if they drift near side/top/bottom HUD panels
+    const inSafeArea = sx > 380 && sx < w - 360 && sy > 56 && sy < h - 104;
+    item.node.style.display = inSafeArea ? 'flex' : 'none';
+    if (inSafeArea) {
+      item.node.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -100%)`;
+    }
+  }
+}
+
+/* ---------- Scene Switcher (Async Real Terrarium DEM Load + Point Cloud Rebuild) ---------- */
+const sceneDataCache = new Map();
+let loadToken = 0;
+
+async function switchScene(sceneKey, resetCamera = true) {
+  const sDef = SCENES[sceneKey] || SCENES.city;
+  state.sceneKey = sDef.key;
+  const myToken = ++loadToken;
+
+  document.querySelectorAll('#titleCard .scene-btn').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.scene === sDef.key);
+  });
+
+  el.loadText.textContent = sDef.key === 'terrain'
+    ? '正在加载张家界天门山 AWS Terrarium DEM…'
+    : '正在构建 280,000 点都市滨江 LiDAR 点云…';
+  el.loadSub.textContent = '单次 GPU Draw Call · 均匀空间抽稀索引';
+  el.loading.classList.remove('hidden');
+
+  let data = sceneDataCache.get(sDef.key);
+  if (!data) {
+    const dem = await loadTerrariumDEM(sDef);
+    if (myToken !== loadToken) return;
+    data = sDef.key === 'city' ? buildCitySceneData(dem) : buildTerrainSceneData(dem);
+    sceneDataCache.set(sDef.key, data);
+  }
+  if (myToken !== loadToken) return;
+
+  // Replace THREE.Points mesh cleanly (do not dispose cached geometry; only remove from scene)
+  hideProbe();
+  if (pointCloudMesh) {
+    scene.remove(pointCloudMesh);
+  }
+  pointCloudMesh = new THREE.Points(data.geometry, pointCloudMaterial);
+  pointCloudMesh.frustumCulled = false;
+  scene.add(pointCloudMesh);
+
+  state.activeData = data;
+  // Reset class filter & elevation slice on scene change
+  state.classVis = [1, 1, 1, 1, 1];
+  pcUniforms.uClassVis.value = [1, 1, 1, 1, 1];
+  state.sliceMin = 0.0;
+  state.sliceMax = 1.0;
+
+  // Update header metadata & badge
+  el.sceneSub.textContent = sDef.subtitle;
+  el.coordSub.textContent = `${sDef.center[1].toFixed(2)}°N ${sDef.center[0].toFixed(2)}°E`;
+  el.dataBadge.textContent = data.badgeText;
+  el.dataBadge.classList.toggle('real', !!data.badgeReal);
+  el.sourceFoot.textContent = data.isRealDem
+    ? 'AWS Terrarium DEM · 机载点云'
+    : '离线模拟 DEM · 机载点云';
+
+  rebuildLandmarks(data.landmarks);
+  updateKPIs();
+  updateSliceUI();
+  updateLegendUI();
+
+  if (resetCamera) {
+    flyCameraTo(sDef.camPos, sDef.camTarget);
+  }
+
+  requestAnimationFrame(() => el.loading.classList.add('hidden'));
+}
+
+/* ---------- Smooth Camera Transition ---------- */
+let camAnim = null;
+function flyCameraTo(targetPos, targetLook, durationMs = 750) {
+  camAnim = {
+    startMs: performance.now(),
+    durationMs,
+    fromPos: camera.position.clone(),
+    toPos: targetPos.clone(),
+    fromLook: controls.target.clone(),
+    toLook: targetLook.clone(),
+  };
+}
+
+/* ---------- Fast 60fps Heightfield Raymarch Hover Elevation Probe ---------- */
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const rayStepPt = new THREE.Vector3();
+let lastProbeMs = 0;
+
+// Use d3-geo Mercator projection helper to convert local offsets into realistic survey coordinates
+const surveyProj = geoMercator().center(SCENES.city.center).scale(220000).translate([0, 0]);
+
+function probePointCloud(clientX, clientY) {
+  const d = state.activeData;
+  if (!d) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+
+  const origin = raycaster.ray.origin;
+  const dir = raycaster.ray.direction;
+  const S = CONFIG.worldSize;
+  const half = S * 0.5;
+  const res = d.probe.res;
+  const minSliceY = state.sliceMin * d.worldMaxY;
+  const maxSliceY = state.sliceMax * d.worldMaxY;
+
+  // Intersect ray with horizontal slab y in [-1 .. worldMaxY + 2]
+  if (Math.abs(dir.y) < 1e-4) { hideProbe(); return; }
+  const tTop = (d.worldMaxY + 2.0 - origin.y) / dir.y;
+  const tBot = (-1.0 - origin.y) / dir.y;
+  const tStart = Math.max(0.5, Math.min(tTop, tBot));
+  const tEnd = Math.min(340, Math.max(tTop, tBot));
+  if (tEnd <= tStart) { hideProbe(); return; }
+
+  const steps = 110;
+  const dt = (tEnd - tStart) / steps;
+  let hit = null;
+
+  for (let i = 0; i <= steps; i++) {
+    const t = tStart + i * dt;
+    rayStepPt.copy(origin).addScaledVector(dir, t);
+    if (rayStepPt.x < -half || rayStepPt.x > half || rayStepPt.z < -half || rayStepPt.z > half) continue;
+    const gx = clamp(Math.floor(((rayStepPt.x + half) / S) * res), 0, res - 1);
+    const gz = clamp(Math.floor(((rayStepPt.z + half) / S) * res), 0, res - 1);
+    const gi = gz * res + gx;
+    const surfY = d.probe.y[gi];
+    if (surfY < -100) continue;
+    if (surfY < minSliceY || surfY > maxSliceY) continue;
+    if (rayStepPt.y <= surfY + 0.45) {
+      hit = {
+        x: rayStepPt.x,
+        y: surfY,
+        z: rayStepPt.z,
+        cls: d.probe.cls[gi],
+        intensity: d.probe.intensity[gi],
+      };
+      break;
+    }
+  }
+
+  if (!hit) { hideProbe(); return; }
+
+  probeGroup.visible = true;
+  probeGroup.position.set(hit.x, hit.y + 0.12, hit.z);
+
+  const elevFrac = clamp(hit.y / d.worldMaxY, 0, 1);
+  const elevM = d.elevMinM + elevFrac * (d.elevMaxM - d.elevMinM);
+  const clsInfo = ASPRS_CLASSES[hit.cls] || ASPRS_CLASSES[0];
+  const th = THEMES[state.themeKey];
+  const clsColor = th.classColors[hit.cls] || th.accent;
+  const intenPct = Math.round(clamp(hit.intensity, 0, 1) * 100);
+
+  let coordStr;
+  if (state.sceneKey === 'terrain' && d.dem) {
+    const u = (hit.x + half) / S, v = (hit.z + half) / S;
+    const [lng, lat] = tileFracToLngLat(d.dem.txMin + u * d.dem.spanTiles, d.dem.tyMin + v * d.dem.spanTiles, d.dem.z);
+    coordStr = `${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E`;
+  } else {
+    const inv = surveyProj.invert([hit.x * 1.8, hit.z * 1.8]);
+    coordStr = inv ? `${inv[1].toFixed(4)}°N, ${inv[0].toFixed(4)}°E` : `X:${hit.x.toFixed(1)} Z:${hit.z.toFixed(1)}`;
+  }
+
+  el.probeLabel.textContent = `${clsInfo.name} · 回波 ${intenPct}%`;
+  el.probeReadout.textContent = `${elevM.toFixed(1)} m`;
+
+  el.tooltip.innerHTML = `
+    <div class="tt-top">
+      <span class="tt-swatch" style="background:${esc(clsColor)}"></span>
+      <b>${esc(elevM.toFixed(1))} m</b>
+      <span>· ${esc(clsInfo.name)} (${esc(clsInfo.code)})</span>
+    </div>
+    <div class="tt-sub">激光回波强度 ${esc(intenPct)}% · 坐标 ${esc(coordStr)}</div>
+  `;
+  const tx = Math.min(clientX + 16, window.innerWidth - 265);
+  const ty = Math.max(14, clientY - 56);
+  el.tooltip.style.left = `${tx}px`;
+  el.tooltip.style.top = `${ty}px`;
+  el.tooltip.style.opacity = '1';
+}
+
+function hideProbe() {
+  probeGroup.visible = false;
+  el.tooltip.style.opacity = '0';
+  el.probeLabel.textContent = '悬停探针 · 移动鼠标测高';
+  el.probeReadout.textContent = '-- m';
+}
+
+/* ---------- Bind UI Controls & Recorder ---------- */
+function renderOneFrame() {
+  if (state.bloomEnabled) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
+}
+
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'lidar-pointcloud-map',
+  renderFrame: renderOneFrame,
+  onStateChange(recording, sec) {
+    el.btnRec.classList.toggle('recording', recording);
+    el.btnRec.textContent = recording ? `⏹ 停止 ${sec}s` : '⏺ 录屏';
+    if (!recording) showToast('WebM 录屏已导出');
+  },
+});
+
+// Scene switcher
+document.querySelectorAll('#titleCard .scene-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.scene !== state.sceneKey) switchScene(btn.dataset.scene, true);
+  });
+});
+
+// Coloring mode switcher
+document.querySelectorAll('#ctrlPanel .seg-btn[data-mode]').forEach(btn => {
+  btn.addEventListener('click', () => setColorMode(btn.dataset.mode));
+});
+
+// Interactive ASPRS class filter click in Legend
+el.classList.addEventListener('click', e => {
+  const btn = e.target.closest('.cls-row');
+  if (!btn) return;
+  const idx = parseInt(btn.dataset.cls, 10);
+  if (Number.isNaN(idx)) return;
+  state.classVis[idx] = state.classVis[idx] > 0.5 ? 0 : 1;
+  // Prevent hiding all 5 classes simultaneously
+  if (state.classVis.every(v => v < 0.5)) {
+    state.classVis[idx] = 1;
+    showToast('至少保留一个地物分类可见');
+  }
+  pcUniforms.uClassVis.value = [...state.classVis];
+  updateLegendUI();
+});
+
+// Theme switcher
+document.querySelectorAll('#ctrlPanel .theme-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyTheme(btn.dataset.theme));
+});
+
+// Point size slider
+el.sizeSlider.value = state.pointSize.toFixed(1);
+el.sizeVal.textContent = `${state.pointSize.toFixed(1)} px`;
+el.sizeSlider.addEventListener('input', () => {
+  state.pointSize = parseFloat(el.sizeSlider.value);
+  pcUniforms.uPointSize.value = state.pointSize;
+  el.sizeVal.textContent = `${state.pointSize.toFixed(1)} px`;
+});
+
+// Display density slider (via BufferGeometry.setDrawRange)
+el.densitySlider.value = state.density;
+el.densityVal.textContent = `${state.density}%`;
+el.densitySlider.addEventListener('input', () => {
+  state.density = parseInt(el.densitySlider.value, 10);
+  el.densityVal.textContent = `${state.density}%`;
+  updateKPIs();
+});
+
+// Elevation slicing sliders (min & max)
+el.sliceMinSlider.addEventListener('input', () => {
+  const v = parseInt(el.sliceMinSlider.value, 10) / 100;
+  state.sliceMin = Math.min(v, state.sliceMax - 0.04);
+  updateSliceUI();
+});
+el.sliceMaxSlider.addEventListener('input', () => {
+  const v = parseInt(el.sliceMaxSlider.value, 10) / 100;
+  state.sliceMax = Math.max(v, state.sliceMin + 0.04);
+  updateSliceUI();
+});
+el.btnResetSlice.addEventListener('click', () => {
+  state.sliceMin = 0.0;
+  state.sliceMax = 1.0;
+  updateSliceUI();
+  showToast('已重置高程剖切范围');
+});
+
+// Toolbar actions
+function syncScanUavButtons() {
+  pcUniforms.uScanActive.value = state.scanActive ? 1.0 : 0.0;
+  uavGroup.visible = state.showUav;
+  el.btnScan.classList.toggle('active', state.scanActive);
+  el.btnUav.classList.toggle('active', state.showUav);
+  el.uavStatusText.textContent = (state.showUav || state.scanActive) ? '航测扫描中' : '扫描待机';
+}
+syncScanUavButtons();
+
+el.btnScan.addEventListener('click', () => {
+  state.scanActive = !state.scanActive;
+  syncScanUavButtons();
+});
+el.btnUav.addEventListener('click', () => {
+  state.showUav = !state.showUav;
+  syncScanUavButtons();
+});
+el.btnRotate.addEventListener('click', () => {
+  state.autoRotate = !state.autoRotate;
+  controls.autoRotate = state.autoRotate;
+  el.btnRotate.classList.toggle('active', state.autoRotate);
+});
+el.btnReset.addEventListener('click', () => {
+  const sDef = SCENES[state.sceneKey];
+  flyCameraTo(sDef.camPos, sDef.camTarget);
+});
+el.btnShot.addEventListener('click', () => {
+  recorder.capturePNG()
+    .then(() => showToast('高清 PNG 截图已保存'))
+    .catch(err => showToast(err.message || '截图失败'));
+});
+el.btnRec.addEventListener('click', () => {
+  try {
+    const started = recorder.toggleRecording();
+    if (started) showToast('开始录制 WebM 演示视频…');
+  } catch (err) {
+    showToast(err.message || '当前环境不支持录屏');
+  }
+});
+
+// Pointer hover elevation probe
+let isDragging = false;
+renderer.domElement.addEventListener('pointerdown', () => { isDragging = true; camAnim = null; hideProbe(); });
+window.addEventListener('pointerup', () => { isDragging = false; });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (isDragging) return;
+  const now = performance.now();
+  if (now - lastProbeMs < 24) return;
+  lastProbeMs = now;
+  probePointCloud(e.clientX, e.clientY);
+});
+renderer.domElement.addEventListener('pointerleave', hideProbe);
+
+// Responsive resize handling
+function handleResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h);
+  composer.setPixelRatio(dpr);
+  composer.setSize(w, h);
+  bloomPass.resolution.set(w, h);
+  pcUniforms.uPixelRatio.value = dpr;
+}
+window.addEventListener('resize', handleResize);
+
+/* =====================================================================================
+   SECTION 7: ANIMATION LOOP (Paused on document.hidden, Non-Negative Clamped dt)
+   ===================================================================================== */
+let simTime = 6.9; // Hero UAV sweep angle on upper-right flank + active radial LiDAR pulse ring!
+let lastFrameMs = performance.now();
+let rafId = 0;
+
+function updateUavMotion(t) {
+  // Smooth figure-8 airborne survey flight trajectory
+  const omega = 0.21;
+  const ph = t * omega;
+  const x = Math.sin(ph) * 34.0;
+  const z = Math.sin(ph * 2.0) * 18.0;
+  const y = 32.5 + Math.sin(t * 1.4) * 0.45;
+
+  // Tangent heading vector
+  const vx = Math.cos(ph) * 34.0 * omega;
+  const vz = Math.cos(ph * 2.0) * 36.0 * omega;
+  const vLen = Math.max(Math.hypot(vx, vz), 1e-4);
+  const dx = vx / vLen, dz = vz / vLen;
+
+  uavCraft.position.set(x, y, z);
+  uavCraft.rotation.y = Math.atan2(dx, dz);
+  // Subtle banking tilt into turns
+  uavCraft.rotation.z = -Math.cos(ph) * 0.12;
+
+  for (let i = 0; i < uavRotors.length; i++) {
+    uavRotors[i].rotation.y += (i % 2 === 0 ? 0.55 : -0.55);
+  }
+
+  // Feed live UAV position & flight direction into GPU point-cloud shader
+  pcUniforms.uUavPos.value.set(x, y, z);
+  pcUniforms.uUavDir.value.set(dx, dz);
+
+  // Periodic expanding radial LiDAR pulse wave every 5.2 seconds
+  const period = 5.2;
+  const cycle = (t % period) / period;
+  const cycleIdx = Math.floor(t / period);
+  // Anchor each pulse origin softly near UAV position at start of cycle
+  const pPh = cycleIdx * period * omega;
+  pcUniforms.uPulseOrigin.value.set(Math.sin(pPh) * 24.0, Math.sin(pPh * 2.0) * 12.0);
+  pcUniforms.uPulseRadius.value = cycle * 88.0;
+}
+
+function animate(now) {
+  rafId = requestAnimationFrame(animate);
+  if (document.hidden) {
+    lastFrameMs = now;
+    return;
+  }
+
+  const dt = Math.max(0, Math.min((now - lastFrameMs) / 1000, 0.1));
+  lastFrameMs = now;
+  simTime += dt;
+
+  pcUniforms.uTime.value = simTime;
+  fanUniforms.uTime.value = simTime;
+
+  updateUavMotion(simTime);
+
+  // Camera transition easing
+  if (camAnim) {
+    const p = clamp((now - camAnim.startMs) / camAnim.durationMs, 0, 1);
+    const e = 1 - Math.pow(1 - p, 3);
+    camera.position.lerpVectors(camAnim.fromPos, camAnim.toPos, e);
+    controls.target.lerpVectors(camAnim.fromLook, camAnim.toLook, e);
+    if (p >= 1) camAnim = null;
+  }
+
+  controls.update();
+  updateLandmarkPositions();
+  renderOneFrame();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastFrameMs = performance.now();
+});
+
+// Debug inspection hook strictly gated behind ?debug
+if (QS.has('debug')) {
+  window.__LIDAR_DEBUG__ = {
+    getState: () => ({
+      sceneKey: state.sceneKey,
+      colorMode: state.colorMode,
+      themeKey: state.themeKey,
+      pointSize: state.pointSize,
+      density: state.density,
+      sliceMin: state.sliceMin,
+      sliceMax: state.sliceMax,
+      scanActive: state.scanActive,
+      showUav: state.showUav,
+      bloomEnabled: state.bloomEnabled,
+      pointCount: state.activeData ? state.activeData.count : 0,
+      drawCount: pointCloudMesh ? pointCloudMesh.geometry.drawRange.count : 0,
+      isRealDem: state.activeData ? state.activeData.isRealDem : false,
+      elevMinM: state.activeData ? state.activeData.elevMinM : 0,
+      elevMaxM: state.activeData ? state.activeData.elevMaxM : 0,
+      rendererInfo: {
+        calls: renderer.info.render.calls,
+        points: renderer.info.render.points,
+      },
+    }),
+    setScene: k => switchScene(k, true),
+    setMode: m => setColorMode(m),
+    setTheme: t => applyTheme(t),
+    setSlice: (lo, hi) => { state.sliceMin = lo; state.sliceMax = hi; updateSliceUI(); },
+    setDensity: d => { state.density = d; el.densitySlider.value = d; el.densityVal.textContent = `${d}%`; updateKPIs(); },
+    setPointSize: s => { state.pointSize = s; pcUniforms.uPointSize.value = s; el.sizeSlider.value = s.toFixed(1); el.sizeVal.textContent = `${s.toFixed(1)} px`; },
+    setSimTime: t => { simTime = t; updateUavMotion(simTime); renderOneFrame(); },
+    probeAt: (x, y) => probePointCloud(x, y),
+    getRenderer: () => {
+      const gl = renderer.getContext();
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    },
+  };
+}
+
+/* ---------- Bootstrap ---------- */
+applyTheme(state.themeKey);
+setColorMode(state.colorMode);
+switchScene(state.sceneKey, true).then(() => {
+  lastFrameMs = performance.now();
+  animate(lastFrameMs);
+});
+</script>
+</body>
+</html>
