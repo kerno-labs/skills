@@ -16,12 +16,13 @@
      热力  heatmap rendered to a canvas texture and clipped to the land shapes
      散点  ripple scatter points + light beams at cities
      组合  all of the above
-   Plus floating number labels (CSS2DRenderer), legend, TOP10 ranking, hover tooltip,
-   click-to-drill-down, theme switcher (live rebuild), bloom on dark themes.
+   Plus 2016–2026 dynamic timeline playback (smooth interpolation of 3D bars, colors,
+   choropleth, labels, TOP10 ranking, KPIs, heatmap & scatter), PNG screenshot & WebM
+   video export, hover tooltip, click-to-drill-down, theme switcher, bloom on dark themes.
 
  HOW TO CUSTOMIZE
-   DATA   → section "DATA". Replace makeRegionValues() to join your own values by
-            adcode or name ([{adcode, value}] / [{name, value}]); replace CITIES /
+   DATA   → section "DATA". Replace makeRegionValues() to join your own yearly series
+            by adcode or name ([{adcode, series:[...]}]); replace CITIES /
             makeHeatPoints() / makeScatter() with your own [{name,lng,lat,value}].
             Remove the "示例数据" badge in the header when using real data.
    REGION → CONFIG.rootAdcode (100000 = China; e.g. 440000 = Guangdong cities).
@@ -32,9 +33,10 @@
    LOOK   → CONFIG.barMaxHeight / barRadius / landDepth / heatRadius / labelTopN.
 
  KEY FUNCTIONS
+   createTimeline / createMapRecorder   inlined timeline controller & PNG/WebM exporter
    loadRegion(adcode, name)  fetch DataV GeoJSON (cached) → buildAll()
-   buildAll()                dispose old layers, compute data, build land/borders/
-                             bars/heat/scatter/labels, refresh panels
+   buildAll()                dispose old layers, compute 2016–2026 series, build layers
+   applyTimelineFrame(tl)    smoothly interpolate bars, choropleth, labels, rank, heat
    buildLand / buildBars / buildHeat / buildScatter   one function per layer
    applyTheme(key)           CSS vars + background + lights + bloom, then rebuild
    setMode(mode)             'bars' | 'heat' | 'scatter' | 'combo'
@@ -64,11 +66,17 @@
   .tb-title{position:absolute;left:50%;top:10px;transform:translateX(-50%);text-align:center;white-space:nowrap}
   .tb-title h1{font-size:26px;font-weight:700;letter-spacing:6px;background:linear-gradient(180deg,var(--fg),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 10px color-mix(in srgb,var(--accent) 45%,transparent))}
   .tb-title p{font-size:12px;color:var(--muted);letter-spacing:3px;margin-top:4px}
-  .tb-title::before,.tb-title::after{content:"";position:absolute;top:18px;width:150px;height:2px;background:linear-gradient(90deg,transparent,var(--accent))}
-  .tb-title::before{right:calc(100% + 18px)} .tb-title::after{left:calc(100% + 18px);transform:scaleX(-1)}
+  .tb-title::before,.tb-title::after{content:"";position:absolute;top:18px;width:clamp(28px,6.5vw,105px);height:2px;background:linear-gradient(90deg,transparent,var(--accent))}
+  .tb-title::before{right:calc(100% + 16px)} .tb-title::after{left:calc(100% + 16px);transform:scaleX(-1)}
   .badge{display:inline-block;padding:1px 8px;margin-left:8px;border-radius:10px;font-size:11px;letter-spacing:1px;color:var(--bg1);background:var(--accent2)}
   .tb-left{display:flex;gap:8px;align-items:center;padding:7px 10px}
-  .tb-right{font-variant-numeric:tabular-nums;font-size:14px;color:var(--muted);padding:8px 14px;letter-spacing:1px}
+  .tb-right-group{display:flex;align-items:center;gap:8px}
+  .tb-tools{display:flex;align-items:center;gap:6px;padding:6px 8px}
+  .tb-tools button{font-size:12px;padding:5px 10px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:all .2s}
+  .tb-tools button.rec-on{border-color:#ff4757;color:#fff;background:linear-gradient(90deg,#ff4757,#ff6b81);box-shadow:0 0 14px rgba(255,71,87,.55)}
+  .rec-dot{width:7px;height:7px;border-radius:50%;background:#fff;display:inline-block;animation:recPulse 1s ease-in-out infinite}
+  @keyframes recPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.75)}}
+  .tb-right{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);padding:8px 12px;letter-spacing:.6px;white-space:nowrap}
   select,button{font:inherit;color:var(--fg);background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;outline:none}
   select option{color:#111;background:#fff}
   button:hover,select:hover{border-color:var(--accent);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 35%,transparent)}
@@ -89,7 +97,7 @@
   #rank li i{font-style:normal;width:20px;height:18px;line-height:18px;border-radius:4px;text-align:center;font-size:11px;background:color-mix(in srgb,var(--fg) 12%,transparent)}
   #rank li:nth-child(-n+3) i{background:var(--accent);color:var(--bg1);font-weight:700}
   #rank .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--fg) 10%,transparent);overflow:hidden}
-  #rank .bar div{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .8s cubic-bezier(.2,.8,.2,1)}
+  #rank .bar div{height:100%;border-radius:3px;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .16s ease-out}
   #rank em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--fg)}
   #rank li.on{color:var(--hl)}
   .ramp{height:12px;border-radius:6px;border:1px solid var(--line)}
@@ -98,19 +106,46 @@
   .lg-item s{width:14px;height:14px;border-radius:50%;text-decoration:none;flex:none}
   .lg-item s.sq{border-radius:3px}
   .lg-note{margin-top:12px;font-size:11px;line-height:1.6;color:var(--muted);border-top:1px dashed var(--line);padding-top:10px}
-  /* ---------- mode switcher ---------- */
-  #modes{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:4;display:flex;gap:4px;padding:5px;border-radius:999px}
-  #modes button{border:none;background:transparent;border-radius:999px;padding:8px 20px;letter-spacing:2px;font-size:14px;color:var(--muted);transition:all .25s}
+  /* ---------- bottom dock: mode switcher + timeline ---------- */
+  #bottomDock{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:4;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;max-width:calc(100vw - 540px)}
+  #bottomDock>*{pointer-events:auto}
+  #modes{display:flex;gap:4px;padding:4px;border-radius:999px}
+  #modes button{border:none;background:transparent;border-radius:999px;padding:6px 18px;letter-spacing:2px;font-size:13px;color:var(--muted);transition:all .25s}
   #modes button.on{color:var(--bg1);background:linear-gradient(90deg,var(--accent2),var(--accent));box-shadow:0 0 18px color-mix(in srgb,var(--accent) 55%,transparent);font-weight:700}
+  #timelineBar{display:flex;align-items:center;gap:14px;padding:9px 16px;border-radius:16px;width:min(620px,calc(100vw - 540px));min-width:440px}
+  .tl-play{width:34px;height:34px;flex:none;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,var(--accent2),var(--accent));color:var(--bg1);border:none;
+    box-shadow:0 0 16px color-mix(in srgb,var(--accent) 50%,transparent);transition:transform .18s,box-shadow .18s}
+  .tl-play:hover{transform:scale(1.06);box-shadow:0 0 22px color-mix(in srgb,var(--accent) 70%,transparent)}
+  .tl-play svg{width:14px;height:14px;fill:currentColor}
+  .tl-year-wrap{display:flex;flex-direction:column;align-items:center;flex:none;min-width:64px}
+  .tl-year{font-size:22px;font-weight:800;line-height:1.05;letter-spacing:1px;font-variant-numeric:tabular-nums;color:var(--accent);
+    text-shadow:0 0 14px color-mix(in srgb,var(--accent) 55%,transparent)}
+  .tl-sub{font-size:10px;color:var(--muted);letter-spacing:1.5px;margin-top:2px}
+  .tl-track-wrap{flex:1;min-width:140px;display:flex;flex-direction:column;gap:5px}
+  .tl-slider-box{position:relative;height:18px;display:flex;align-items:center}
+  .tl-slider-box::before{content:"";position:absolute;left:0;right:0;height:5px;border-radius:999px;background:color-mix(in srgb,var(--fg) 16%,transparent)}
+  .tl-progress{position:absolute;left:0;height:5px;border-radius:999px;background:linear-gradient(90deg,var(--accent2),var(--accent));box-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent);pointer-events:none;width:0%}
+  #tlSlider{position:relative;z-index:1;width:100%;height:18px;margin:0;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer;outline:none}
+  #tlSlider::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid var(--bg0);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 80%,transparent);cursor:pointer;transition:transform .15s}
+  #tlSlider::-webkit-slider-thumb:hover{transform:scale(1.2)}
+  #tlSlider::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid var(--bg0);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 80%,transparent);cursor:pointer}
+  .tl-ticks{display:flex;justify-content:space-between;font-size:10px;font-variant-numeric:tabular-nums;color:var(--muted);user-select:none}
+  .tl-ticks span{cursor:pointer;padding:0 2px;transition:color .18s}
+  .tl-ticks span:hover,.tl-ticks span.on{color:var(--accent);font-weight:700}
+  .tl-speeds{display:flex;gap:2px;padding:3px;border-radius:999px;background:color-mix(in srgb,var(--fg) 7%,transparent);border:1px solid var(--line);flex:none}
+  .tl-speeds button{border:none;background:transparent;border-radius:999px;padding:3px 8px;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted);transition:all .18s}
+  .tl-speeds button:hover{box-shadow:none;color:var(--fg)}
+  .tl-speeds button.on{background:linear-gradient(90deg,var(--accent2),var(--accent));color:var(--bg1);font-weight:700}
   /* ---------- theme switcher ---------- */
-  #themeBox{position:fixed;right:20px;bottom:24px;z-index:4;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+  #themeBox{position:fixed;right:20px;bottom:20px;z-index:4;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
   #themeBox .ttl{color:var(--muted);letter-spacing:2px}
   #themeChips{display:flex;gap:6px;flex-wrap:wrap;max-width:230px}
   #themeChips button{padding:4px 9px;font-size:12px;display:flex;align-items:center;gap:6px}
   #themeChips button s{width:10px;height:10px;border-radius:50%;text-decoration:none}
   #themeChips button.on{border-color:var(--accent);color:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 40%,transparent)}
-  /* ---------- tooltip / labels ---------- */
-  #tooltip{position:fixed;z-index:6;pointer-events:none;padding:10px 14px;min-width:150px;font-size:12px;opacity:0;transform:translate(14px,14px);transition:opacity .15s}
+  /* ---------- tooltip / labels / toast ---------- */
+  #tooltip{position:fixed;z-index:6;pointer-events:none;padding:10px 14px;min-width:160px;font-size:12px;opacity:0;transform:translate(14px,14px);transition:opacity .15s}
   #tooltip.show{opacity:1}
   #tooltip h4{font-size:15px;margin-bottom:6px;color:var(--hl)}
   #tooltip .row{display:flex;justify-content:space-between;gap:16px;line-height:1.8;color:var(--muted)}
@@ -119,6 +154,8 @@
     background:color-mix(in srgb,var(--bg1) 55%,transparent);border:1px solid var(--line);text-shadow:0 0 6px color-mix(in srgb,var(--accent) 60%,transparent);transform:translateY(-60%)}
   .bar-label small{display:block;font-size:10px;font-weight:400;color:var(--muted)}
   .city-label{font-size:11px;color:var(--fg);white-space:nowrap;transform:translate(0,-140%);text-shadow:0 0 4px var(--bg1),0 0 8px var(--bg1)}
+  #toast{position:fixed;left:50%;top:86px;transform:translate(-50%,-8px);z-index:12;padding:8px 16px;font-size:12px;letter-spacing:1px;color:var(--fg);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
   /* ---------- loading / error ---------- */
   #loading{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:radial-gradient(ellipse at center,var(--bg0),var(--bg1));transition:opacity .5s}
   #loading.hide{opacity:0;pointer-events:none}
@@ -131,8 +168,10 @@
   #error p{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:12px;word-break:break-all}
   .filebtn{display:inline-block;padding:7px 14px;border-radius:8px;border:1px dashed var(--accent);color:var(--accent);cursor:pointer;margin-right:8px}
   .filebtn input{display:none}
-  footer{position:fixed;left:20px;bottom:24px;z-index:3;font-size:11px;color:var(--muted);letter-spacing:1px;line-height:1.7}
-  @media (max-width:900px){#rankPanel,#legendPanel{display:none}.tb-title::before,.tb-title::after{display:none}}
+  footer{position:fixed;left:20px;bottom:20px;z-index:3;font-size:11px;color:var(--muted);letter-spacing:1px;line-height:1.7}
+  @media (max-width:1180px){#clock,.tb-title::before,.tb-title::after{display:none}}
+  @media (max-width:1050px){footer{display:none}#bottomDock{max-width:calc(100vw - 290px);left:20px;transform:none}#timelineBar{width:min(540px,calc(100vw - 300px));min-width:320px}}
+  @media (max-width:900px){#rankPanel,#legendPanel,#themeBox{display:none}#bottomDock{left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px)}#timelineBar{width:calc(100vw - 24px);min-width:0}}
 </style>
 <script type="importmap">
 { "imports": {
@@ -152,9 +191,15 @@
   </div>
   <div class="tb-title">
     <h1 id="title">全国区域业务量三维分布</h1>
-    <p>柱状 · 热力 · 散点 多图层联动 <span class="badge">示例数据</span></p>
+    <p>柱状 · 热力 · 散点 多图层联动 · 2016–2026 年度演进 <span class="badge">示例数据</span></p>
   </div>
-  <div class="tb-right glass" id="clock">--</div>
+  <div class="tb-right-group">
+    <div class="tb-tools glass">
+      <button id="shotBtn" title="导出高清 PNG 截图">📷 截图</button>
+      <button id="recBtn" title="录制 WebM 视频">⏺ 录屏</button>
+    </div>
+    <div class="tb-right glass" id="clock">--</div>
+  </div>
 </header>
 
 <aside id="rankPanel" class="glass panel">
@@ -175,12 +220,33 @@
   <div class="lg-note" id="lgNote"></div>
 </aside>
 
-<nav id="modes" class="glass">
-  <button data-mode="bars">柱状</button>
-  <button data-mode="heat">热力</button>
-  <button data-mode="scatter">散点</button>
-  <button data-mode="combo">组合</button>
-</nav>
+<div id="bottomDock">
+  <nav id="modes" class="glass">
+    <button data-mode="bars">柱状</button>
+    <button data-mode="heat">热力</button>
+    <button data-mode="scatter">散点</button>
+    <button data-mode="combo">组合</button>
+  </nav>
+  <div id="timelineBar" class="glass" role="region" aria-label="2016至2026年度时间轴">
+    <button id="tlPlayBtn" class="tl-play" title="播放 / 暂停（空格键）" aria-label="播放或暂停"></button>
+    <div class="tl-year-wrap">
+      <span id="tlYear" class="tl-year">2023</span>
+      <span class="tl-sub">年度演进</span>
+    </div>
+    <div class="tl-track-wrap">
+      <div class="tl-slider-box">
+        <div class="tl-progress" id="tlProgress"></div>
+        <input id="tlSlider" type="range" min="0" max="1000" step="1" value="700" aria-label="年份进度">
+      </div>
+      <div class="tl-ticks" id="tlTicks"></div>
+    </div>
+    <div class="tl-speeds" id="tlSpeeds" role="group" aria-label="播放倍速">
+      <button data-speed="0.5">0.5×</button>
+      <button data-speed="1" class="on">1×</button>
+      <button data-speed="2">2×</button>
+    </div>
+  </div>
+</div>
 
 <div id="themeBox" class="glass">
   <span class="ttl">主题风格</span>
@@ -188,6 +254,7 @@
 </div>
 
 <div id="tooltip" class="glass"></div>
+<div id="toast" class="glass"></div>
 
 <div id="loading"><div class="spinner"></div><p id="loadingText">正在加载地图数据…</p></div>
 <div id="error" class="glass" hidden>
@@ -198,7 +265,7 @@
   <p style="margin:12px 0 0;font-size:11px">也可以把 GeoJSON 文件拖放到页面任意位置</p>
 </div>
 
-<footer>左键旋转 · 右键平移 · 滚轮缩放 · 单击省份下钻<br>边界数据 © 阿里云 DataV GeoAtlas</footer>
+<footer>左键旋转 · 右键平移 · 滚轮缩放 · 单击省份下钻 · 空格播放/暂停<br>边界数据 © 阿里云 DataV GeoAtlas</footer>
 
 <script type="module">
 import * as THREE from 'three';
@@ -219,6 +286,10 @@ const CONFIG = {
   rootName: '全国',
   metricName: '业务量',
   unit: '万单',
+  years: ['2016', '2017', '2018', '2019', '2020', '2021', '2022', '2023', '2024', '2025', '2026'],
+  initialYear: '2023',   // starts rich & full while playing forward through 2026 and looping 2016→2026
+  secondsPerFrame: 1.6,
+  endHoldSeconds: 1.6,
   mapSize: 165,          // projected map's largest dimension (world units)
   landDepth: 2.4,        // base map extrusion
   barMaxHeight: 48,
@@ -226,7 +297,7 @@ const CONFIG = {
   heatCanvasWidth: 1024,
   heatRadius: 30,        // px on the heat canvas
   labelTopN: 10,
-  camera: { fov: 36, position: [0, 130, 152], target: [0, -2, 4] },
+  camera: { fov: 36, position: [0, 130, 152], target: [0, -2, 6] },
   defaultTheme: 'tech-blue',
   defaultMode: 'combo',
   seed: 20261127,
@@ -236,9 +307,181 @@ const CONFIG = {
     [370000, '山东省'], [510000, '四川省'], [420000, '湖北省'], [650000, '新疆维吾尔自治区']
   ]
 };
-// URL overrides for quick previews: ?theme=minimal-light&mode=heat&adcode=440000
+// URL overrides for quick previews: ?theme=minimal-light&mode=heat&adcode=440000&year=2026&play=0
 const QS = new URLSearchParams(location.search);
 if (QS.get('adcode')) { CONFIG.rootAdcode = Number(QS.get('adcode')); CONFIG.rootName = QS.get('name') || CONFIG.quickRegions.find(r => r[0] === CONFIG.rootAdcode)?.[1] || String(CONFIG.rootAdcode); }
+if (QS.get('year') && CONFIG.years.includes(QS.get('year'))) CONFIG.initialYear = QS.get('year');
+const INITIAL_PLAYING = QS.get('play') === '0' ? false : true;
+
+/* =============================================================================
+ * INLINED SNIPPETS: timeline.js & recorder.js
+ * ===========================================================================*/
+function createTimeline({ frames, secondsPerFrame = 1.4, loop = true, playing = true, speed = 1, initialCursor = 0, endHold = 0, onUpdate }) {
+  const maxIdx = Math.max(0, frames.length - 1);
+  let cursor = Math.max(0, Math.min(maxIdx, initialCursor)); // continuous [0, frames.length - 1]
+  let isPlaying = playing;
+  let rate = speed;
+  let holdElapsed = 0;
+
+  function state() {
+    const clamped = Math.max(0, Math.min(maxIdx, cursor));
+    const index = Math.min(maxIdx, Math.floor(clamped));
+    const nextIndex = Math.min(maxIdx, index + 1);
+    const rawT = clamped - index;
+    // Smoothstep ease between keyframes
+    const t = rawT * rawT * (3 - 2 * rawT);
+    const displayIndex = rawT >= 0.5 ? nextIndex : index;
+    return {
+      cursor: clamped,
+      progress: maxIdx > 0 ? clamped / maxIdx : 0,
+      index,
+      nextIndex,
+      t,
+      rawT,
+      label: frames[displayIndex],
+      playing: isPlaying,
+      speed: rate,
+    };
+  }
+
+  function emit() { if (onUpdate) onUpdate(state()); }
+
+  return {
+    tick(dt) {
+      if (!isPlaying || maxIdx === 0 || dt <= 0) return;
+      if (cursor >= maxIdx) {
+        if (!loop) { isPlaying = false; emit(); return; }
+        holdElapsed += dt * rate;
+        if (holdElapsed < endHold) return;
+        holdElapsed = 0;
+        cursor = 0;
+        emit();
+        return;
+      }
+      cursor += (dt * rate) / secondsPerFrame;
+      if (cursor >= maxIdx) {
+        if (loop) {
+          if (endHold > 0) { cursor = maxIdx; holdElapsed = 0; }
+          else cursor = cursor % maxIdx;
+        } else {
+          cursor = maxIdx; isPlaying = false;
+        }
+      }
+      emit();
+    },
+    seek(val) { holdElapsed = 0; cursor = Math.max(0, Math.min(maxIdx, val)); emit(); },
+    seekProgress(p) { this.seek(p * maxIdx); },
+    play() { if (cursor >= maxIdx) { cursor = 0; holdElapsed = 0; } isPlaying = true; emit(); },
+    pause() { isPlaying = false; emit(); },
+    toggle() { isPlaying ? this.pause() : this.play(); return isPlaying; },
+    setSpeed(s) { rate = Math.max(0.1, +s || 1); emit(); },
+    getState: state,
+  };
+}
+
+function lerpValues(a, b, t) {
+  if (Array.isArray(a)) return a.map((v, i) => v + ((b[i] ?? v) - v) * t);
+  const out = {};
+  for (const k of Object.keys(a)) out[k] = a[k] + ((b[k] ?? a[k]) - a[k]) * t;
+  return out;
+}
+
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = '3dmap', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+
+  let mediaRecorder = null;
+  let chunks = [];
+  let startMs = 0;
+  let timer = null;
+
+  const stamp = () => {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = url; a.download = `${filename}-${stamp()}.png`; a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败（可能受跨域图片污染）'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    }
+    const stream = canvas.captureStream(fps);
+    const mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate });
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(timer); timer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250);
+    startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    timer = setInterval(() => {
+      if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000));
+    }, 500);
+    return true;
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    capturePNG,
+    startRecording,
+    stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
+}
 
 /* =============================================================================
  * THEME  (copied from themes/themes.json — family includes "dataviz")
@@ -257,13 +500,16 @@ if (['bars', 'heat', 'scatter', 'combo'].includes(QS.get('mode'))) CONFIG.defaul
 let THEME = THEMES[CONFIG.defaultTheme];
 
 const C = c => new THREE.Color(c);
+const _rampTmpA = new THREE.Color(), _rampTmpB = new THREE.Color();
 const hexLum = hex => { const n = parseInt(hex.slice(1), 16); return (((n >> 16) & 255) * .299 + ((n >> 8) & 255) * .587 + (n & 255) * .114) / 255; };
 const isLight = t => hexLum(t.background) > 0.6;
-function rampAt(t, ramp = THEME.ramp) {
+function rampAtInto(t, out, ramp = THEME.ramp) {
   t = Math.min(1, Math.max(0, t)); const n = ramp.length - 1;
   const i = Math.min(n - 1, Math.floor(t * n));
-  return C(ramp[i]).lerp(C(ramp[i + 1]), t * n - i);
+  _rampTmpA.set(ramp[i]); _rampTmpB.set(ramp[i + 1]);
+  return out.copy(_rampTmpA).lerp(_rampTmpB, t * n - i);
 }
+function rampAt(t, ramp = THEME.ramp) { return rampAtInto(t, new THREE.Color(), ramp); }
 const heatStops = (t = THEME) => [t.ramp[1], t.ramp[2], t.ramp[3], t.ramp[4], t.accent[3]];
 function cssRamp(stops) { return `linear-gradient(90deg,${stops.join(',')})`; }
 
@@ -275,14 +521,14 @@ function applyThemeCSS(t) {
   s.setProperty('--muted', `color-mix(in srgb, ${t.font.color} 62%, transparent)`);
   s.setProperty('--accent', t.accent[0]); s.setProperty('--accent2', t.accent[1]);
   s.setProperty('--hl', t.highlight);
-  s.setProperty('--panel', light ? 'rgba(255,255,255,.62)' : `color-mix(in srgb, ${g[0]} 55%, transparent)`);
+  s.setProperty('--panel', light ? 'rgba(255,255,255,.68)' : `color-mix(in srgb, ${g[0]} 55%, transparent)`);
   s.setProperty('--line', `color-mix(in srgb, ${t.border.color} ${light ? 45 : 32}%, transparent)`);
   s.setProperty('--shadow', light ? 'rgba(31,41,55,.12)' : 'rgba(0,0,0,.4)');
   s.setProperty('--font', t.font.family);
 }
 
 /* =============================================================================
- * DATA  (seeded demo data — replace with your own)
+ * DATA  (seeded 2016–2026 demo time-series — replace with your own)
  * ===========================================================================*/
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const gauss = rnd => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(2 * Math.PI * rnd());
@@ -291,54 +537,144 @@ const fmt = v => Math.round(v).toLocaleString('zh-CN');
 // short display name: 广东省→广东, 文山壮族苗族自治州→文山
 const shortName = s => norm(String(s).replace(/((壮|苗|哈尼|彝|傈僳|傣|藏|白|景颇|布依|侗|土家|蒙古|回|哈萨克|柯尔克孜|朝鲜|羌|黎|瑶|纳西|蒙古)族?)+自治(州|县|旗)$/, ''));
 
-// Relative weights so the national demo looks plausible
-const WEIGHT = { 广东: 2.3, 江苏: 2.0, 山东: 1.7, 浙江: 1.8, 河南: 1.4, 四川: 1.45, 湖北: 1.3, 福建: 1.25, 湖南: 1.2, 上海: 1.5, 北京: 1.45, 安徽: 1.1, 河北: 1.1,
-  西藏: .25, 青海: .3, 宁夏: .35, 海南: .45, 新疆: .55, 甘肃: .5, 内蒙古: .6, 台湾: .8, 香港: .7, 澳门: .3 };
+// Differentiated 2016→2026 trajectories: [w2016, w2026, curveExponent, dip2020]
+// Coastal digital hubs accelerate & inland hubs catch up so TOP10 rankings genuinely shift over time.
+const PROVINCE_TRAJ = {
+  广东: [1.46, 2.68, 1.18, 0.00], 江苏: [1.56, 2.18, 0.92, -0.02], 浙江: [1.02, 2.34, 1.48, 0.03],
+  山东: [1.44, 1.70, 0.78, -0.03], 上海: [1.18, 1.94, 1.22, 0.01], 北京: [1.12, 1.92, 1.28, 0.02],
+  河南: [1.18, 1.48, 0.84, -0.02], 四川: [0.80, 1.86, 1.56, 0.02], 湖北: [0.88, 1.62, 1.35, -0.10],
+  福建: [0.78, 1.58, 1.42, 0.01], 安徽: [0.60, 1.56, 1.68, 0.02], 湖南: [0.78, 1.40, 1.24, -0.02],
+  河北: [1.06, 1.22, 0.72, -0.04], 陕西: [0.62, 1.32, 1.48, 0.01], 重庆: [0.66, 1.38, 1.42, 0.02],
+  辽宁: [0.92, 1.02, 0.70, -0.05], 江西: [0.56, 1.12, 1.36, 0.00], 广西: [0.58, 1.02, 1.18, -0.02],
+  云南: [0.52, 0.98, 1.26, -0.02], 天津: [0.84, 1.06, 0.85, -0.03], 山西: [0.64, 0.92, 0.96, -0.02],
+  贵州: [0.34, 0.94, 1.64, 0.03], 吉林: [0.58, 0.72, 0.76, -0.04], 黑龙江: [0.60, 0.70, 0.72, -0.04],
+  内蒙古: [0.52, 0.82, 1.12, -0.01], 新疆: [0.40, 0.78, 1.34, 0.00], 甘肃: [0.36, 0.62, 1.15, -0.01],
+  海南: [0.30, 0.74, 1.58, 0.02], 宁夏: [0.24, 0.44, 1.25, 0.00], 青海: [0.20, 0.36, 1.20, 0.00],
+  西藏: [0.16, 0.34, 1.35, 0.00], 台湾: [0.78, 1.05, 1.00, 0.00], 香港: [0.74, 0.98, 1.05, -0.03], 澳门: [0.28, 0.46, 1.15, -0.05]
+};
 
-// Major cities for scatter + heat (national view)
+// Major cities for scatter + heat (national view): [name, lng, lat, baseWeight, provinceKey]
 const CITIES = [
-  ['北京', 116.40, 39.90, 1.0], ['上海', 121.47, 31.23, 1.0], ['广州', 113.26, 23.13, .95], ['深圳', 114.06, 22.54, .95],
-  ['杭州', 120.16, 30.27, .8], ['成都', 104.07, 30.67, .82], ['重庆', 106.55, 29.56, .78], ['武汉', 114.31, 30.59, .72],
-  ['南京', 118.80, 32.06, .7], ['西安', 108.94, 34.34, .62], ['天津', 117.20, 39.13, .6], ['苏州', 120.62, 31.32, .68],
-  ['长沙', 112.94, 28.23, .58], ['郑州', 113.62, 34.75, .6], ['青岛', 120.38, 36.07, .5], ['厦门', 118.09, 24.48, .45],
-  ['沈阳', 123.43, 41.80, .45], ['哈尔滨', 126.53, 45.80, .4], ['昆明', 102.83, 24.88, .42], ['乌鲁木齐', 87.62, 43.83, .3],
-  ['兰州', 103.83, 36.06, .3], ['贵阳', 106.63, 26.65, .36], ['南宁', 108.37, 22.82, .38], ['福州', 119.30, 26.08, .44],
-  ['合肥', 117.23, 31.82, .5], ['济南', 117.00, 36.67, .48], ['石家庄', 114.51, 38.04, .4], ['太原', 112.55, 37.87, .34],
-  ['南昌', 115.86, 28.68, .38], ['海口', 110.20, 20.04, .25], ['拉萨', 91.13, 29.65, .15], ['呼和浩特', 111.75, 40.84, .25],
-  ['长春', 125.32, 43.82, .35], ['西宁', 101.78, 36.62, .18], ['银川', 106.23, 38.49, .18], ['台北', 121.56, 25.04, .5]
-].map(([name, lng, lat, w]) => ({ name, lng, lat, w }));
+  ['北京', 116.40, 39.90, 1.00, '北京'], ['上海', 121.47, 31.23, 1.00, '上海'], ['广州', 113.26, 23.13, .92, '广东'],
+  ['深圳', 114.06, 22.54, .98, '广东'], ['杭州', 120.16, 30.27, .90, '浙江'], ['成都', 104.07, 30.67, .86, '四川'],
+  ['重庆', 106.55, 29.56, .78, '重庆'], ['武汉', 114.31, 30.59, .76, '湖北'], ['南京', 118.80, 32.06, .74, '江苏'],
+  ['西安', 108.94, 34.34, .68, '陕西'], ['天津', 117.20, 39.13, .60, '天津'], ['苏州', 120.62, 31.32, .74, '江苏'],
+  ['长沙', 112.94, 28.23, .64, '湖南'], ['郑州', 113.62, 34.75, .62, '河南'], ['青岛', 120.38, 36.07, .54, '山东'],
+  ['厦门', 118.09, 24.48, .52, '福建'], ['沈阳', 123.43, 41.80, .46, '辽宁'], ['哈尔滨', 126.53, 45.80, .38, '黑龙江'],
+  ['昆明', 102.83, 24.88, .44, '云南'], ['乌鲁木齐', 87.62, 43.83, .34, '新疆'], ['兰州', 103.83, 36.06, .32, '甘肃'],
+  ['贵阳', 106.63, 26.65, .44, '贵州'], ['南宁', 108.37, 22.82, .40, '广西'], ['福州', 119.30, 26.08, .48, '福建'],
+  ['合肥', 117.23, 31.82, .64, '安徽'], ['济南', 117.00, 36.67, .50, '山东'], ['石家庄', 114.51, 38.04, .42, '河北'],
+  ['太原', 112.55, 37.87, .36, '山西'], ['南昌', 115.86, 28.68, .42, '江西'], ['海口', 110.20, 20.04, .32, '海南'],
+  ['拉萨', 91.13, 29.65, .18, '西藏'], ['呼和浩特', 111.75, 40.84, .28, '内蒙古'], ['长春', 125.32, 43.82, .36, '吉林'],
+  ['西宁', 101.78, 36.62, .20, '青海'], ['银川', 106.23, 38.49, .20, '宁夏'], ['台北', 121.56, 25.04, .52, '台湾']
+].map(([name, lng, lat, w, prov]) => ({ name, lng, lat, w, prov }));
 
 const adcodeOf = f => f.properties && f.properties.adcode;
 const isValidRegion = f => f.geometry && !String(adcodeOf(f)).includes('JD');
 const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-/** Region values. Replace with a join on your data: values[adcode] ?? values[norm(name)] */
-function makeRegionValues(features) {
+function evalTrajectory(w0, w1, curve, dip2020, baseScale, rnd) {
+  const n = CONFIG.years.length;
+  const phase = rnd() * Math.PI * 2;
+  const waveAmp = 0.022 + rnd() * 0.02;
+  const out = [];
+  for (let yi = 0; yi < n; yi++) {
+    const u = n > 1 ? yi / (n - 1) : 1;
+    let w = w0 + (w1 - w0) * Math.pow(u, curve);
+    if (dip2020) {
+      // Smooth Gaussian inflection around 2020 (index 4)
+      const d = (yi - 4) / 1.1;
+      w *= 1 + dip2020 * Math.exp(-d * d);
+    }
+    w *= 1 + waveAmp * Math.sin(u * Math.PI * 2.2 + phase);
+    out.push(Math.max(80, Math.round(w * baseScale)));
+  }
+  return out;
+}
+
+/** Region 2016–2026 time-series values. Replace with your own yearly join by adcode/name. */
+function makeRegionValues(features, isRoot) {
   return features.filter(isValidRegion).map(f => {
     const rnd = mulberry32(CONFIG.seed ^ Number(adcodeOf(f)));
-    const w = WEIGHT[norm(f.properties.name)] ?? (0.6 + rnd() * 0.8);
-    return { feature: f, name: f.properties.name, value: Math.round((900 + rnd() * 2600) * w) };
+    const key = norm(f.properties.name);
+    const prof = isRoot ? PROVINCE_TRAJ[key] : null;
+    let series;
+    if (prof) {
+      const baseScale = 2850 + rnd() * 380;
+      series = evalTrajectory(prof[0], prof[1], prof[2], prof[3], baseScale, rnd);
+    } else {
+      // Seeded differentiated city trajectories so rankings also shift during province drill-down
+      const w0 = 0.42 + rnd() * 1.15;
+      const growth = 1.25 + rnd() * 1.45;
+      const w1 = w0 * growth;
+      const curve = 0.72 + rnd() * 1.05;
+      const dip = (rnd() - 0.55) * 0.08;
+      series = evalTrajectory(w0, w1, curve, dip, 1800 + rnd() * 700, rnd);
+    }
+    return { feature: f, name: f.properties.name, series, value: series[series.length - 1] };
   });
 }
-/** Heat points [{lng,lat,w}] — clustered around cities (root) or region centroids (drill-down). */
-function makeHeatPoints(items, isRoot) {
-  const rnd = mulberry32(CONFIG.seed + 7), pts = [];
-  const sources = isRoot ? CITIES : items.map(it => ({ lng: it.lngLat[0], lat: it.lngLat[1], w: it.value / state.max }));
+
+/** Build city/region 11-year heat sources and projected canvas sample points for fast 6 Hz redraws. */
+function makeHeatData(items, isRoot, project, bounds, W, H) {
+  const rnd = mulberry32(CONFIG.seed + 7);
+  const byProv = new Map(items.map(it => [norm(it.name), it]));
+  const nY = CONFIG.years.length;
+  const gMax = state.globalMax;
+  const sources = (isRoot ? CITIES : items.map(it => ({ lng: it.lngLat[0], lat: it.lngLat[1], w: Math.max(...it.series) / gMax, item: it }))).map(s => {
+    const ref = s.item || byProv.get(s.prov);
+    const factors = [];
+    if (ref) {
+      const peak = Math.max(1, ...ref.series);
+      for (let yi = 0; yi < nY; yi++) {
+        // Map yearly ratio into a vivid heatmap intensity range [0.32, 1.05]
+        const ratio = ref.series[yi] / peak;
+        factors.push(0.28 + 0.76 * ratio);
+      }
+    } else {
+      for (let yi = 0; yi < nY; yi++) factors.push(0.45 + 0.55 * (yi / Math.max(1, nY - 1)));
+    }
+    return { lng: s.lng, lat: s.lat, w: s.w, factors };
+  });
   const spread = isRoot ? 1.0 : 0.18 * state.spanDeg / 3;
-  for (const s of sources) {
-    const n = Math.round(20 + 90 * s.w);
+  const bw = bounds.maxX - bounds.minX, bh = bounds.maxY - bounds.minY;
+  const baseFactor = isRoot ? 0.125 : 0.175;
+  const points = [];
+  sources.forEach((s, srcIdx) => {
+    const n = Math.round(20 + 86 * s.w);
     for (let i = 0; i < n; i++) {
       const r = spread * (0.25 + 0.9 * rnd());
-      pts.push({ lng: s.lng + gauss(rnd) * r, lat: s.lat + gauss(rnd) * r * 0.8, w: 0.25 + 0.75 * rnd() * s.w });
+      const [x, y] = project([s.lng + gauss(rnd) * r, s.lat + gauss(rnd) * r * 0.8]);
+      const px = (x - bounds.minX) / bw * W;
+      const py = (1 - (y - bounds.minY) / bh) * H;
+      points.push({ px, py, baseAlpha: baseFactor * (0.25 + 0.75 * rnd() * s.w), srcIdx });
     }
-  }
-  return pts;
+  });
+  return { sources, points };
 }
-/** Scatter points [{name,lng,lat,value}] */
+
+/** Scatter points [{name,lng,lat,series,value}] tied to the 2016–2026 timeline. */
 function makeScatter(items, isRoot) {
   const rnd = mulberry32(CONFIG.seed + 13);
-  if (isRoot) return CITIES.map(c => ({ name: c.name, lng: c.lng, lat: c.lat, value: Math.round(c.w * (600 + rnd() * 400)) }));
-  return items.map(it => ({ name: it.name, lng: it.lngLat[0], lat: it.lngLat[1], value: Math.round(it.value * (0.15 + rnd() * 0.1)) }));
+  const nY = CONFIG.years.length;
+  if (isRoot) {
+    const byProv = new Map(items.map(it => [norm(it.name), it]));
+    return CITIES.map(c => {
+      const ref = byProv.get(c.prov);
+      const peak = ref ? Math.max(1, ...ref.series) : 1;
+      const scale = c.w * (680 + rnd() * 340);
+      const series = Array.from({ length: nY }, (_, yi) => {
+        const ratio = ref ? ref.series[yi] / peak : (0.4 + 0.6 * yi / (nY - 1));
+        return Math.round(scale * (0.25 + 0.75 * ratio));
+      });
+      return { name: c.name, lng: c.lng, lat: c.lat, series, value: series[nY - 1] };
+    });
+  }
+  return items.map(it => {
+    const k = 0.16 + rnd() * 0.10;
+    const series = it.series.map(v => Math.round(v * k));
+    return { name: it.name, lng: it.lngLat[0], lat: it.lngLat[1], series, value: series[nY - 1] };
+  });
 }
 
 /* =============================================================================
@@ -457,12 +793,15 @@ void main(){ float f = clamp(1.-vUv.y, 0., 1.); float a = pow(max(f, 1e-4), 1.6)
 const state = {
   adcode: CONFIG.rootAdcode, name: CONFIG.rootName, geo: null, isRoot: true,
   mode: CONFIG.defaultMode, themeKey: CONFIG.defaultTheme,
-  items: [], max: 1, total: 0, spanDeg: 30,
-  layers: {}, pickables: [], bars: [], ripples: [], growStart: 0, hovered: null
+  items: [], sorted: [], max: 1, globalMax: 1, total: 0, spanDeg: 30,
+  layers: {}, pickables: [], bars: [], ripples: [], scatterItems: [], scatterMax: 1,
+  heatState: null, heatDirty: true, lastHeatDrawMs: -1, lastPanelMs: -1,
+  growStart: 0, hovered: null, tl: null, rankRows: []
 };
 const geoCache = new Map();
-const tween = { t0: 0, from: null, to: null, dur: 0 };
+const _tmpCol1 = new THREE.Color(), _tmpCol2 = new THREE.Color();
 let elapsed = 0;
+let isScrubbing = false;
 
 function disposeObject(obj) {
   obj.traverse(o => {
@@ -547,8 +886,8 @@ function buildLand(project, features) {
     }
     if (!isValidRegion(f) || !shapes.length) continue;     // nine-dash box etc.: border only
     allShapes.push(...shapes);
-    const it = byFeature.get(f), t = it ? it.value / state.max : 0;
-    const base = C(L.top).lerp(rampAt(0.15 + t * 0.6), light ? 0.35 : 0.28);
+    const it = byFeature.get(f), t = it ? it.value / state.globalMax : 0;
+    const base = C(L.top).lerp(rampAt(0.12 + t * 0.68), light ? 0.38 : 0.30);
     const cap = new THREE.MeshStandardMaterial({ color: base, metalness: L.metalness ?? 0.2, roughness: L.roughness ?? 0.7,
       transparent: (L.opacity ?? 1) < 1, opacity: L.opacity ?? 1, wireframe: !!L.wireframe, emissive: C(THEME.highlight), emissiveIntensity: 0 });
     const side = new THREE.MeshStandardMaterial({ color: L.side, metalness: L.metalness ?? 0.2, roughness: L.roughness ?? 0.7,
@@ -556,6 +895,7 @@ function buildLand(project, features) {
     const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shapes, { depth: D, bevelEnabled: false }), [cap, side]);
     mesh.castShadow = mesh.receiveShadow = renderer.shadowMap.enabled;
     mesh.userData = { item: it, baseColor: base.clone() };
+    if (it) it.landMesh = mesh;
     g.add(mesh); state.pickables.push(mesh);
   }
   const bGeo = new THREE.BufferGeometry(); bGeo.setAttribute('position', new THREE.Float32BufferAttribute(borderPos, 3));
@@ -571,64 +911,61 @@ function buildLand(project, features) {
 }
 
 /** Bars: hexagonal prisms (unit height, scaled on z) with gradient shader + base ring + CSS2D label. */
-function buildBars(project) {
+function buildBars(project, animateGrow = true) {
   const g = new THREE.Group(), labels = new THREE.Group(), light = isLight(THEME), D = CONFIG.landDepth;
   const geo = new THREE.CylinderGeometry(CONFIG.barRadius, CONFIG.barRadius, 1, 6, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5);
   const ringGeo = new THREE.RingGeometry(CONFIG.barRadius * 1.35, CONFIG.barRadius * 1.9, 40);
   const sorted = [...state.items].sort((a, b) => b.value - a.value);
   state.bars = [];
   sorted.forEach((it, rank) => {
-    const t = it.value / state.max, [x, y] = it.xy;
+    const t = it.value / state.globalMax, [x, y] = it.xy;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uBottom: { value: rampAt(light ? 0.3 : 0.1) }, uTop: { value: rampAt(light ? 0.45 + 0.55 * t : 0.4 + 0.45 * t) }, uTime: { value: 0 },
+      uniforms: { uBottom: { value: rampAt(light ? 0.3 : 0.1) }, uTop: { value: rampAt(light ? 0.42 + 0.58 * t : 0.36 + 0.54 * t) }, uTime: { value: 0 },
         uOpacity: { value: light ? 1 : 0.94 }, uHover: { value: 0 }, uPhase: { value: rank * 0.137 } },
       vertexShader: BAR_VS, fragmentShader: BAR_FS, transparent: !light });
     const bar = new THREE.Mesh(geo, mat);
-    bar.position.set(x, y, D); bar.scale.z = 0.001; bar.castShadow = renderer.shadowMap.enabled;
-    bar.userData = { item: it, target: Math.max(1.2, t * CONFIG.barMaxHeight), rank };
+    const targetH = Math.max(1.2, t * CONFIG.barMaxHeight);
+    bar.position.set(x, y, D); bar.scale.z = animateGrow ? 0.001 : targetH; bar.castShadow = renderer.shadowMap.enabled;
+    bar.userData = { item: it, target: targetH, curH: animateGrow ? 0.001 : targetH, rank };
     const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: THEME.accent[0], transparent: true, opacity: light ? .3 : .55,
       blending: light ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     ring.position.set(x, y, D + 0.06);
     g.add(bar, ring); state.pickables.push(bar);
-    let label = null;
-    if (rank < CONFIG.labelTopN) {
-      const el = document.createElement('div'); el.className = 'bar-label';
-      el.innerHTML = `${fmt(it.value)}<small>${esc(shortName(it.name))}</small>`;
-      label = new CSS2DObject(el); label.position.set(x, y, D + 2); labels.add(label);
-    }
-    state.bars.push({ bar, label, ring });
+    // Create a CSS2D label per region so shifting TOP rankings seamlessly show/hide labels
+    const el = document.createElement('div'); el.className = 'bar-label';
+    const valEl = document.createElement('span'); valEl.className = 'val'; valEl.textContent = fmt(it.value);
+    const nameEl = document.createElement('small'); nameEl.textContent = shortName(it.name);
+    el.append(valEl, nameEl);
+    const label = new CSS2DObject(el);
+    label.position.set(x, y, D + (animateGrow ? 2 : targetH + 2.5));
+    label.visible = rank < (state.mode === 'bars' ? CONFIG.labelTopN : 6);
+    labels.add(label);
+    state.bars.push({ bar, label, valEl, ring, lastFmt: valEl.textContent });
   });
   state.layers.bars = g; state.layers.barLabels = labels;
   mapGroup.add(g, labels);
 }
 
-/** Heatmap: accumulate alpha blobs on a canvas → colorize via palette → texture on ShapeGeometry of the land (clipped). */
+/** Heatmap: pre-projected brush sprites on a canvas → palette colorize → clipped ShapeGeometry texture. */
 function buildHeat(project, shapes) {
   const b = project.bounds, bw = b.maxX - b.minX, bh = b.maxY - b.minY, light = isLight(THEME);
-  const W = CONFIG.heatCanvasWidth, H = Math.round(W * bh / bw);
+  const W = CONFIG.heatCanvasWidth, H = Math.max(64, Math.round(W * bh / bw)), R = CONFIG.heatRadius;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d', { willReadFrequently: true });
-  const pts = makeHeatPoints(state.items, state.isRoot), R = CONFIG.heatRadius;
-  for (const p of pts) {
-    const [x, y] = project([p.lng, p.lat]);
-    const px = (x - b.minX) / bw * W, py = (1 - (y - b.minY) / bh) * H;
-    const grd = ctx.createRadialGradient(px, py, 0, px, py, R);
-    grd.addColorStop(0, `rgba(0,0,0,${(state.isRoot ? 0.12 : 0.17) * p.w})`); grd.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grd; ctx.fillRect(px - R, py - R, R * 2, R * 2);
-  }
-  // palette (256 colors): monotonic theme ramp, hottest stop = accent[3] (alert color)
+  // Pre-render one radial alpha brush sprite so 6 Hz timeline redraws take ~3ms
+  const brush = document.createElement('canvas'); brush.width = brush.height = R * 2;
+  const bctx = brush.getContext('2d');
+  const grd = bctx.createRadialGradient(R, R, 0, R, R, R);
+  grd.addColorStop(0, 'rgba(0,0,0,1)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  bctx.fillStyle = grd; bctx.fillRect(0, 0, R * 2, R * 2);
+  // Palette (256 colors): monotonic theme ramp, hottest stop = accent[3]
   const pc = document.createElement('canvas'); pc.width = 256; pc.height = 1;
   const pctx = pc.getContext('2d'), pg = pctx.createLinearGradient(0, 0, 256, 0);
   heatStops().map((c, i, a) => [i / (a.length - 1), c]).forEach(([o, c]) => pg.addColorStop(o, c));
   pctx.fillStyle = pg; pctx.fillRect(0, 0, 256, 1);
   const pal = pctx.getImageData(0, 0, 256, 1).data;
-  const img = ctx.getImageData(0, 0, W, H), d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const a = d[i + 3]; if (!a) continue;
-    const j = Math.min(255, a) * 4;
-    d[i] = pal[j]; d[i + 1] = pal[j + 1]; d[i + 2] = pal[j + 2]; d[i + 3] = Math.min(235, a * (light ? 1.4 : 1.5) + 10);
-  }
-  ctx.putImageData(img, 0, 0);
+
+  const { sources, points } = makeHeatData(state.items, state.isRoot, project, b, W, H);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const geo = new THREE.ShapeGeometry(shapes);
   const pos = geo.attributes.position, uv = geo.attributes.uv;
@@ -636,112 +973,340 @@ function buildHeat(project, shapes) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.9 }));
   mesh.position.z = CONFIG.landDepth + 0.1; mesh.renderOrder = 2;
   state.layers.heat = mesh; mapGroup.add(mesh);
+  state.heatState = { cv, ctx, tex, pal, brush, W, H, R, light, sources, points, factors: new Float32Array(sources.length) };
+  state.heatDirty = true;
+  state.lastHeatDrawMs = -1;
+}
+
+function redrawHeat(index, nextIndex, t) {
+  const hs = state.heatState;
+  if (!hs) return;
+  const { ctx, tex, pal, brush, W, H, R, light, sources, points, factors } = hs;
+  for (let s = 0; s < sources.length; s++) {
+    const f = sources[s].factors;
+    factors[s] = f[index] + (f[nextIndex] - f[index]) * t;
+  }
+  ctx.clearRect(0, 0, W, H);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const a = p.baseAlpha * factors[p.srcIdx];
+    if (a <= 0.002) continue;
+    ctx.globalAlpha = a > 1 ? 1 : a;
+    ctx.drawImage(brush, p.px - R, p.py - R);
+  }
+  ctx.globalAlpha = 1;
+  const img = ctx.getImageData(0, 0, W, H), d = img.data, mult = light ? 1.4 : 1.5;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3]; if (!a) continue;
+    const j = (a > 255 ? 255 : a) * 4;
+    d[i] = pal[j]; d[i + 1] = pal[j + 1]; d[i + 2] = pal[j + 2]; d[i + 3] = Math.min(235, a * mult + 10);
+  }
+  ctx.putImageData(img, 0, 0);
+  tex.needsUpdate = true;
 }
 
 /** Scatter: ripple shader planes + crossed light beams + city labels. */
 function buildScatter(project) {
   const g = new THREE.Group(), labels = new THREE.Group(), light = isLight(THEME), D = CONFIG.landDepth;
-  const pts = makeScatter(state.items, state.isRoot), vmax = Math.max(...pts.map(p => p.value));
+  const pts = makeScatter(state.items, state.isRoot);
+  const vmax = Math.max(1, ...pts.flatMap(p => p.series));
+  state.scatterMax = vmax;
   const plane = new THREE.PlaneGeometry(1, 1);
   const beamGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0).rotateX(Math.PI / 2);
   state.ripples = [];
+  state.scatterItems = [];
   pts.sort((a, b) => b.value - a.value).forEach((p, i) => {
     const t = p.value / vmax, [x, y] = project([p.lng, p.lat]);
     const color = C(t > 0.66 ? THEME.accent[3] : t > 0.33 ? THEME.accent[2] : THEME.accent[0]);
     const blend = light ? THREE.NormalBlending : THREE.AdditiveBlending;
     const rip = new THREE.Mesh(plane, new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: color }, uTime: { value: 0 }, uPhase: { value: (i * 0.618) % 1 }, uOpacity: { value: 1 } },
+      uniforms: { uColor: { value: color.clone() }, uTime: { value: 0 }, uPhase: { value: (i * 0.618) % 1 }, uOpacity: { value: 1 } },
       vertexShader: RIPPLE_VS, fragmentShader: RIPPLE_FS, transparent: true, depthWrite: false, blending: blend }));
-    const s = 3.5 + 7 * t; rip.scale.set(s, s, 1); rip.position.set(x, y, D + 0.25); rip.renderOrder = 3;
+    const s = 3.2 + 7.4 * t; rip.scale.set(s, s, 1); rip.position.set(x, y, D + 0.25); rip.renderOrder = 3;
     rip.userData = { point: p };
-    const beamH = 4 + 16 * t;
-    const beamMat = new THREE.ShaderMaterial({ uniforms: { uColor: { value: color }, uOpacity: { value: light ? .55 : .85 } },
+    const beamH = 3.5 + 17 * t;
+    const beamMat = new THREE.ShaderMaterial({ uniforms: { uColor: { value: color.clone() }, uOpacity: { value: light ? .55 : .85 } },
       vertexShader: RIPPLE_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, blending: blend, side: THREE.DoubleSide });
+    const beams = [];
     for (let k = 0; k < 2; k++) {
       const beam = new THREE.Mesh(beamGeo, beamMat);
-      beam.scale.set(0.9 + t, beamH, 1); beam.rotation.z = k * Math.PI / 2; beam.position.set(x, y, D + 0.2);
-      g.add(beam);
+      beam.scale.set(0.85 + t, beamH, 1); beam.rotation.z = k * Math.PI / 2; beam.position.set(x, y, D + 0.2);
+      g.add(beam); beams.push(beam);
     }
     g.add(rip); state.pickables.push(rip); state.ripples.push(rip);
+    let label = null;
     if (i < 12) {
       const el = document.createElement('div'); el.className = 'city-label'; el.textContent = p.name;
-      const lb = new CSS2DObject(el); lb.position.set(x, y, D + beamH + 1); labels.add(lb);
+      label = new CSS2DObject(el); label.position.set(x, y, D + beamH + 1); labels.add(label);
     }
+    state.scatterItems.push({ point: p, series: p.series, rip, beams, beamMat, label });
   });
   state.layers.scatter = g; state.layers.scatterLabels = labels;
   mapGroup.add(g, labels);
 }
 
-function buildAll() {
+function buildAll(animateGrow = true) {
   clearGroup(mapGroup);
-  state.pickables = []; state.bars = []; state.ripples = []; state.hovered = null;
+  state.pickables = []; state.bars = []; state.ripples = []; state.scatterItems = []; state.heatState = null; state.hovered = null;
   tooltip.classList.remove('show');
   const features = state.geo.features;
   const project = makeProjection(features);
-  state.items = makeRegionValues(features);
+  state.items = makeRegionValues(features, state.isRoot);
   for (const it of state.items) {
     const p = it.feature.properties;
     it.lngLat = p.centroid || p.center || [0, 0];
     it.xy = project(it.lngLat);
   }
-  state.max = Math.max(1, ...state.items.map(i => i.value));
+  state.globalMax = Math.max(1, ...state.items.flatMap(i => i.series));
+  state.max = state.globalMax;
   state.total = state.items.reduce((s, i) => s + i.value, 0);
   const sorted = [...state.items].sort((a, b) => b.value - a.value);
   sorted.forEach((it, i) => it.rank = i + 1);
+  state.sorted = sorted;
   const shapes = buildLand(project, features);
-  buildBars(project);
+  buildBars(project, animateGrow);
   buildHeat(project, shapes);
   buildScatter(project);
-  updatePanels(sorted);
-  setMode(state.mode);
+  initStaticPanels(sorted);
+  setMode(state.mode, animateGrow);
+  applyTimelineFrame(timeline.getState(), true, !animateGrow);
 }
 
 /* =============================================================================
- * UI PANELS
+ * UI PANELS & TIMELINE SYNC
  * ===========================================================================*/
 const $ = id => document.getElementById(id);
-function updatePanels(sorted) {
+const PLAY_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="2.5" width="3.4" height="11" rx="1"/><rect x="9.1" y="2.5" width="3.4" height="11" rx="1"/></svg>';
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+function initStaticPanels(sorted) {
   $('title').textContent = `${state.name === CONFIG.rootName ? '全国' : state.name}区域${CONFIG.metricName}三维分布`;
-  $('rankTitle').textContent = `${state.isRoot ? '省份' : '城市'}排行 TOP10`;
-  $('kTotal').textContent = state.total >= 1e4 ? (state.total / 1e4).toFixed(1) + '万' : fmt(state.total);
-  $('kAvg').textContent = fmt(state.total / Math.max(1, state.items.length));
-  $('kCount').textContent = state.items.length;
-  $('rank').innerHTML = sorted.slice(0, 10).map(it =>
-    `<li data-ad="${esc(adcodeOf(it.feature))}"><i>${it.rank}</i><span title="${esc(it.name)}">${esc(shortName(it.name))}</span><div class="bar"><div style="width:0"></div></div><em>${fmt(it.value)}</em></li>`).join('');
-  requestAnimationFrame(() => [...$('rank').querySelectorAll('.bar div')].forEach((d, i) => d.style.width = (sorted[i].value / state.max * 100) + '%'));
+  $('kCount').textContent = state.items.length.toLocaleString('zh-CN');
+  const count = Math.min(10, sorted.length);
+  const rankEl = $('rank');
+  rankEl.innerHTML = sorted.slice(0, count).map(it =>
+    `<li data-ad="${esc(adcodeOf(it.feature))}"><i>${it.rank}</i><span title="${esc(it.name)}">${esc(shortName(it.name))}</span><div class="bar"><div style="width:0%"></div></div><em>${fmt(it.value)}</em></li>`).join('');
+  state.rankRows = [...rankEl.querySelectorAll('li')].map(li => ({
+    li,
+    rankEl: li.querySelector('i'),
+    nameEl: li.querySelector('span'),
+    fillEl: li.querySelector('.bar div'),
+    valEl: li.querySelector('em')
+  }));
   $('backBtn').hidden = state.isRoot;
   const sel = $('regionSel');
   if (![...sel.options].some(o => o.value === String(state.adcode))) sel.add(new Option(state.name, String(state.adcode)));
   sel.value = String(state.adcode);
   updateLegend();
 }
+
+function updateLivePanels(sorted, yearLabel) {
+  $('rankTitle').textContent = `${state.isRoot ? '省份' : '城市'}排行 TOP10 · ${yearLabel}`;
+  $('kTotal').textContent = state.total >= 1e4 ? (state.total / 1e4).toFixed(1) + '万' : fmt(state.total);
+  $('kAvg').textContent = fmt(state.total / Math.max(1, state.items.length));
+  const hoveredAd = state.hovered?.userData.item ? String(adcodeOf(state.hovered.userData.item.feature)) : null;
+  const denom = Math.max(1, state.max);
+  for (let i = 0; i < state.rankRows.length; i++) {
+    const it = sorted[i], row = state.rankRows[i];
+    if (!it) continue;
+    const ad = String(adcodeOf(it.feature));
+    row.li.dataset.ad = ad;
+    row.li.classList.toggle('on', hoveredAd === ad);
+    row.rankEl.textContent = String(it.rank);
+    row.nameEl.textContent = shortName(it.name);
+    row.nameEl.title = it.name;
+    row.fillEl.style.width = `${(it.value / denom * 100).toFixed(1)}%`;
+    row.valEl.textContent = fmt(it.value);
+  }
+  if (tooltip.classList.contains('show') && state.hovered) renderTooltip(state.hovered);
+}
+
 function updateLegend() {
   const t = THEME;
   $('rampBar').style.background = cssRamp(t.ramp);
-  $('lgMin').textContent = '0'; $('lgMax').textContent = fmt(state.max); $('lgUnit').textContent = CONFIG.unit;
+  $('lgMin').textContent = '0'; $('lgMax').textContent = fmt(state.globalMax); $('lgUnit').textContent = CONFIG.unit;
   const items = {
-    bars: `<div class="lg-item"><s class="sq" style="background:linear-gradient(${t.ramp[4]},${t.ramp[1]})"></s>柱高 = ${CONFIG.metricName}</div>`,
+    bars: `<div class="lg-item"><s class="sq" style="background:linear-gradient(${t.ramp[4]},${t.ramp[1]})"></s>柱高 = ${esc(CONFIG.metricName)}</div>`,
     heat: `<div class="lg-item"><s class="sq" style="background:${cssRamp(heatStops())};width:44px"></s>热力密度 低 → 高</div>`,
     scatter: `<div class="lg-item"><s style="background:${t.accent[3]};box-shadow:0 0 8px ${t.accent[3]}"></s>重点城市（高）</div>
       <div class="lg-item"><s style="background:${t.accent[2]}"></s>重点城市（中）</div><div class="lg-item"><s style="background:${t.accent[0]}"></s>重点城市（低）</div>`
   };
   const m = state.mode;
   $('legendItems').innerHTML = (m === 'combo' ? ['bars', 'heat', 'scatter'] : [m]).map(k => items[k]).join('');
-  $('lgNote').textContent = { bars: '柱状：六棱柱高度与颜色按数值映射，标注前 10 名。', heat: '热力：示例采样点在画布上累积密度后着色，并裁剪到陆地范围。',
-    scatter: '散点：涟漪大小与光柱高度表示城市量级。', combo: '组合：柱状 + 热力 + 散点叠加，底图色深浅亦表示数值。' }[m] + ' 数据为随机种子生成的示例数据。';
+  $('lgNote').textContent = { bars: '柱状：六棱柱高度与颜色按 2016–2026 年度数值动态映射，标注前 10 名。', heat: '热力：采样点随年份权重在画布累积密度后着色，并裁剪到陆地范围。',
+    scatter: '散点：涟漪大小与光柱高度随年份动态变化，表示城市量级。', combo: '组合：柱状 + 热力 + 散点叠加，底图与时间轴实时联动。' }[m] + ' 数据为随机种子生成的示例数据。';
 }
-function setMode(mode) {
+
+function updateTimelineUI(tl) {
+  $('tlYear').textContent = tl.label;
+  $('tlProgress').style.width = `${(tl.progress * 100).toFixed(2)}%`;
+  if (!isScrubbing) $('tlSlider').value = String(Math.round(tl.progress * 1000));
+  const playBtn = $('tlPlayBtn');
+  const wantSvg = tl.playing ? PAUSE_SVG : PLAY_SVG;
+  if (playBtn.dataset.state !== String(tl.playing)) {
+    playBtn.innerHTML = wantSvg;
+    playBtn.dataset.state = String(tl.playing);
+  }
+  document.querySelectorAll('#tlSpeeds button').forEach(b => b.classList.toggle('on', Number(b.dataset.speed) === tl.speed));
+  document.querySelectorAll('#tlTicks span').forEach(sp => sp.classList.toggle('on', sp.dataset.year === tl.label));
+}
+
+function applyTimelineFrame(tl, forceImmediate = false, snapBarHeight = false) {
+  state.tl = tl;
+  updateTimelineUI(tl);
+  if (!state.items.length) return;
+
+  const { index, nextIndex, t } = tl;
+  const light = isLight(THEME);
+  const gMax = state.globalMax;
+  let total = 0, curMax = 1;
+
+  for (const it of state.items) {
+    const v = it.series[index] + (it.series[nextIndex] - it.series[index]) * t;
+    it.value = v;
+    total += v;
+    if (v > curMax) curMax = v;
+  }
+  state.total = total;
+  state.max = curMax;
+
+  const sorted = [...state.items].sort((a, b) => b.value - a.value);
+  sorted.forEach((it, i) => { it.rank = i + 1; });
+  state.sorted = sorted;
+
+  // Base region choropleth color interpolation (in-place, zero allocation)
+  const L = THEME.land, landMix = light ? 0.38 : 0.30;
+  for (const it of state.items) {
+    if (!it.landMesh) continue;
+    const tn = it.value / gMax;
+    rampAtInto(0.12 + tn * 0.68, _tmpCol1);
+    _tmpCol2.set(L.top).lerp(_tmpCol1, landMix);
+    it.landMesh.material[0].color.copy(_tmpCol2);
+    it.landMesh.userData.baseColor.copy(_tmpCol2);
+  }
+
+  // 3D bars target height, top gradient color, and dynamic TOP labels
+  const labelCap = state.mode === 'bars' ? CONFIG.labelTopN : 6;
+  for (const entry of state.bars) {
+    const { bar, label, valEl } = entry;
+    const it = bar.userData.item;
+    const tn = it.value / gMax;
+    bar.userData.target = Math.max(1.2, tn * CONFIG.barMaxHeight);
+    bar.userData.rank = it.rank - 1;
+    rampAtInto(light ? 0.42 + 0.58 * tn : 0.36 + 0.54 * tn, bar.material.uniforms.uTop.value);
+    if (snapBarHeight) bar.userData.curH = bar.userData.target;
+    if (label) {
+      label.visible = it.rank <= labelCap;
+      if (label.visible) {
+        const txt = fmt(it.value);
+        if (entry.lastFmt !== txt) {
+          valEl.textContent = txt;
+          entry.lastFmt = txt;
+        }
+      }
+    }
+  }
+
+  // Scatter ripples & light beams
+  if (state.scatterItems.length) {
+    const sMax = state.scatterMax;
+    for (const sc of state.scatterItems) {
+      const sv = sc.series[index] + (sc.series[nextIndex] - sc.series[index]) * t;
+      sc.point.value = sv;
+      const st = Math.min(1, sv / sMax);
+      const rs = 3.2 + 7.4 * st;
+      sc.rip.scale.set(rs, rs, 1);
+      const beamH = 3.5 + 17 * st;
+      for (const b of sc.beams) b.scale.set(0.85 + st, beamH, 1);
+      if (sc.label) sc.label.position.z = CONFIG.landDepth + beamH + 1;
+      const colHex = st > 0.66 ? THEME.accent[3] : st > 0.33 ? THEME.accent[2] : THEME.accent[0];
+      sc.rip.material.uniforms.uColor.value.set(colHex);
+      sc.beamMat.uniforms.uColor.value.set(colHex);
+    }
+  }
+
+  // Heatmap redraw throttled to ~6 Hz (~165ms) while playing, immediate on scrub/init
+  state.heatDirty = true;
+  if (state.layers.heat?.visible) {
+    const now = performance.now();
+    if (forceImmediate || !tl.playing || now - state.lastHeatDrawMs >= 165) {
+      redrawHeat(index, nextIndex, t);
+      state.lastHeatDrawMs = now;
+      state.heatDirty = false;
+    }
+  }
+
+  // KPIs & TOP10 ranking panel (throttled lightly during smooth playback, instant on scrub)
+  const now = performance.now();
+  if (forceImmediate || !tl.playing || now - state.lastPanelMs >= 85) {
+    updateLivePanels(sorted, tl.label);
+    state.lastPanelMs = now;
+  }
+}
+
+function setMode(mode, triggerGrow = true) {
   state.mode = mode;
   const L = state.layers, has = k => mode === k || mode === 'combo';
   if (L.bars) { L.bars.visible = L.barLabels.visible = has('bars'); }
   if (L.heat) L.heat.visible = has('heat');
   if (L.scatter) { L.scatter.visible = has('scatter'); L.scatterLabels.visible = mode === 'scatter'; }
-  if (L.barLabels) L.barLabels.children.forEach((lb, i) => lb.visible = mode === 'bars' || i < 6);
-  
-  state.growStart = elapsed;
+  const labelCap = mode === 'bars' ? CONFIG.labelTopN : 6;
+  for (const entry of state.bars) {
+    if (entry.label) {
+      const it = entry.bar.userData.item;
+      entry.label.visible = it.rank <= labelCap;
+      if (entry.label.visible) {
+        const txt = fmt(it.value);
+        if (entry.lastFmt !== txt) { entry.valEl.textContent = txt; entry.lastFmt = txt; }
+      }
+    }
+  }
+  if (L.heat?.visible && state.heatDirty && state.tl) {
+    redrawHeat(state.tl.index, state.tl.nextIndex, state.tl.t);
+    state.lastHeatDrawMs = performance.now();
+    state.heatDirty = false;
+  }
+  if (triggerGrow) state.growStart = elapsed;
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   updateLegend();
 }
+
+/* =============================================================================
+ * TIMELINE & RECORDER INSTANCES
+ * ===========================================================================*/
+const initialIdx = Math.max(0, CONFIG.years.indexOf(CONFIG.initialYear));
+const timeline = createTimeline({
+  frames: CONFIG.years,
+  secondsPerFrame: CONFIG.secondsPerFrame,
+  loop: true,
+  playing: INITIAL_PLAYING,
+  speed: 1,
+  initialCursor: initialIdx,
+  endHold: CONFIG.endHoldSeconds,
+  onUpdate: tl => applyTimelineFrame(tl, isScrubbing, isScrubbing)
+});
+
+const fmtSec = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'bars-heatmap-3dmap',
+  renderFrame: () => { if (bloomOn) composer.render(); else renderer.render(scene, camera); },
+  onStateChange: (recording, sec) => {
+    const btn = $('recBtn');
+    btn.classList.toggle('rec-on', recording);
+    btn.innerHTML = recording ? `<span class="rec-dot"></span>停止 ${fmtSec(sec)}` : '⏺ 录屏';
+    if (recording && sec === 0) showToast('正在录制 3D 地图视频…');
+    else if (!recording) showToast('录屏已保存为视频文件');
+  }
+});
 
 /* =============================================================================
  * THEME APPLY (live)
@@ -761,7 +1326,7 @@ function applyTheme(key) {
   if (bp) { bloom.strength = bp.strength * 0.6; bloom.radius = Math.min(0.5, bp.radius); bloom.threshold = Math.max(0.35, bp.threshold); }
   document.querySelectorAll('#themeChips button').forEach(b => b.classList.toggle('on', b.dataset.key === key));
   buildEnvironment();
-  if (state.geo) buildAll();
+  if (state.geo) buildAll(false);
 }
 
 /* =============================================================================
@@ -786,7 +1351,7 @@ async function loadRegion(adcode, name) {
   try {
     const geo = await fetchGeo(adcode);
     Object.assign(state, { geo, adcode, name, isRoot: adcode === CONFIG.rootAdcode });
-    buildAll();
+    buildAll(true);
     showLoading(false);
   } catch (e) { console.warn('[3dmap] load failed:', e); showError(e); }
 }
@@ -795,7 +1360,7 @@ function loadLocalGeo(file) {
     const geo = JSON.parse(txt);
     if (!geo.features) throw new Error('不是 FeatureCollection');
     Object.assign(state, { geo, adcode: 'local', name: file.name.replace(/\.(geo)?json$/i, ''), isRoot: false });
-    $('error').hidden = true; buildAll(); showLoading(false);
+    $('error').hidden = true; buildAll(true); showLoading(false);
   }).catch(e => showError(e));
 }
 
@@ -824,6 +1389,17 @@ function setHover(obj) {
   paint(prev, false); state.hovered = obj; paint(obj, true);
   renderer.domElement.style.cursor = obj && obj.userData.item && state.isRoot ? 'pointer' : 'default';
 }
+function renderTooltip(obj) {
+  const { item, point } = obj.userData;
+  const yr = state.tl?.label || CONFIG.initialYear;
+  if (item) {
+    tooltip.innerHTML = `<h4>${esc(item.name)}</h4><div class="row">${esc(yr)} 年${esc(CONFIG.metricName)}<b>${fmt(item.value)} ${esc(CONFIG.unit)}</b></div>
+      <div class="row">排名<b>${item.rank} / ${state.items.length}</b></div><div class="row">占比<b>${(item.value / Math.max(1, state.total) * 100).toFixed(1)}%</b></div>
+      ${state.isRoot && item.feature.properties.childrenNum ? '<div class="row" style="color:var(--hl)">单击下钻查看城市 →</div>' : ''}`;
+  } else if (point) {
+    tooltip.innerHTML = `<h4>${esc(point.name)}</h4><div class="row">${esc(yr)} 年城市${esc(CONFIG.metricName)}<b>${fmt(point.value)} ${esc(CONFIG.unit)}</b></div><div class="row">经纬度<b>${point.lng.toFixed(2)}, ${point.lat.toFixed(2)}</b></div>`;
+  }
+}
 function pick() {
   raycaster.setFromCamera(pointer, camera);
   const targets = state.pickables.filter(o => o.parent && o.parent.visible);
@@ -831,14 +1407,7 @@ function pick() {
   const obj = hit ? hit.object : null;
   setHover(obj);
   if (!obj || !lastEvt) { tooltip.classList.remove('show'); return; }
-  const { item, point } = obj.userData;
-  if (item) {
-    tooltip.innerHTML = `<h4>${esc(item.name)}</h4><div class="row">${esc(CONFIG.metricName)}<b>${fmt(item.value)} ${esc(CONFIG.unit)}</b></div>
-      <div class="row">排名<b>${item.rank} / ${state.items.length}</b></div><div class="row">占比<b>${(item.value / state.total * 100).toFixed(1)}%</b></div>
-      ${state.isRoot && item.feature.properties.childrenNum ? '<div class="row" style="color:var(--hl)">单击下钻查看城市 →</div>' : ''}`;
-  } else if (point) {
-    tooltip.innerHTML = `<h4>${esc(point.name)}</h4><div class="row">城市${esc(CONFIG.metricName)}<b>${fmt(point.value)} ${esc(CONFIG.unit)}</b></div><div class="row">经纬度<b>${point.lng.toFixed(2)}, ${point.lat.toFixed(2)}</b></div>`;
-  }
+  renderTooltip(obj);
   tooltip.style.left = lastEvt.clientX + 'px'; tooltip.style.top = lastEvt.clientY + 'px';
   tooltip.classList.add('show');
 }
@@ -854,19 +1423,66 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (it && state.isRoot && it.feature.properties.childrenNum > 0) loadRegion(Number(adcodeOf(it.feature)), it.name);
 });
 
-// header / mode / theme controls
+// header / mode / theme / timeline / export controls
 const sel = $('regionSel');
-sel.innerHTML = CONFIG.quickRegions.map(([a, n]) => `<option value="${a}">${n}</option>`).join('');
+sel.innerHTML = CONFIG.quickRegions.map(([a, n]) => `<option value="${esc(a)}">${esc(n)}</option>`).join('');
 sel.addEventListener('change', () => { const o = sel.selectedOptions[0]; if (o.value !== 'local') loadRegion(Number(o.value), o.textContent); });
 $('backBtn').addEventListener('click', () => loadRegion(CONFIG.rootAdcode, CONFIG.rootName));
 $('retryBtn').addEventListener('click', () => loadRegion(state.adcode === 'local' ? CONFIG.rootAdcode : state.adcode, state.name));
 $('fileInput').addEventListener('change', e => e.target.files[0] && loadLocalGeo(e.target.files[0]));
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadLocalGeo(f); });
-document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode, true)));
 $('themeChips').innerHTML = Object.entries(THEMES).map(([k, t]) =>
-  `<button data-key="${k}"><s style="background:linear-gradient(135deg,${t.accent[0]},${t.ramp[2]})"></s>${t.label}</button>`).join('');
+  `<button data-key="${esc(k)}"><s style="background:linear-gradient(135deg,${t.accent[0]},${t.ramp[2]})"></s>${esc(t.label)}</button>`).join('');
 $('themeChips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) applyTheme(b.dataset.key); });
+
+// timeline UI wiring
+$('tlTicks').innerHTML = CONFIG.years.filter((_, i) => i % 2 === 0).map(yr => {
+  const idx = CONFIG.years.indexOf(yr);
+  return `<span data-idx="${idx}" data-year="${esc(yr)}">${esc(yr)}</span>`;
+}).join('');
+$('tlTicks').addEventListener('click', e => {
+  const sp = e.target.closest('span');
+  if (!sp) return;
+  isScrubbing = true;
+  timeline.seek(Number(sp.dataset.idx));
+  isScrubbing = false;
+});
+$('tlPlayBtn').addEventListener('click', () => timeline.toggle());
+$('tlSlider').addEventListener('input', e => {
+  isScrubbing = true;
+  timeline.seekProgress(Number(e.target.value) / 1000);
+  isScrubbing = false;
+});
+$('tlSpeeds').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) timeline.setSpeed(Number(b.dataset.speed));
+});
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName || '')) {
+    e.preventDefault();
+    timeline.toggle();
+  }
+});
+
+// screenshot & screen recording wiring
+$('shotBtn').addEventListener('click', async () => {
+  const btn = $('shotBtn');
+  try {
+    await recorder.capturePNG();
+    showToast('已导出高清 PNG 截图');
+    btn.textContent = '✓ 已截图';
+    setTimeout(() => { btn.textContent = '📷 截图'; }, 1200);
+  } catch (err) {
+    showToast(err.message || '截图导出失败');
+  }
+});
+$('recBtn').addEventListener('click', () => {
+  try { recorder.toggleRecording(); }
+  catch (err) { showToast(err.message || '当前浏览器不支持录屏'); }
+});
+
 const tick = () => { $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); };
 tick(); setInterval(tick, 1000);
 
@@ -889,22 +1505,29 @@ let rafId = null;
 
 function frame() {
   rafId = requestAnimationFrame(frame);
-  timer.update(); const dt = Math.min(timer.getDelta(), 0.25); elapsed += dt;   // clamp avoids jumps after stalls
+  timer.update();
+  const dt = Math.min(Math.max(0, timer.getDelta()), 0.25);   // clamp avoids negative dt & jumps after stalls
+  elapsed += dt;
   // intro camera fly-in (first 2.2s)
   if (elapsed < 2.4) camera.position.lerpVectors(camFrom, camTo, easeOut(elapsed / 2.2));
+  if (state.items.length) timeline.tick(dt);
   const L = state.layers;
   if (L.floor) L.floor.material.uniforms.uTime.value = elapsed;
   if (L.radar) L.radar.rotation.z += dt * 0.12;
-  // bars grow + uniforms + label follow
+  // bars grow + smooth timeline height interpolation + uniforms + label follow
   const D = CONFIG.landDepth;
+  const smoothRate = 1 - Math.exp(-dt * 12);
   for (const { bar, label } of state.bars) {
-    const k = easeOut((elapsed - state.growStart - bar.userData.rank * 0.025) / 1.3);
-    const h = Math.max(0.001, bar.userData.target * k);
+    const k = easeOut((elapsed - state.growStart - bar.userData.rank * 0.022) / 1.15);
+    const goal = bar.userData.target * k;
+    if (bar.userData.curH == null) bar.userData.curH = 0.001;
+    bar.userData.curH += (goal - bar.userData.curH) * (k < 0.999 ? 1 : smoothRate);
+    const h = Math.max(0.001, bar.userData.curH);
     bar.scale.z = h; bar.material.uniforms.uTime.value = elapsed;
     if (label) label.position.z = D + h + 2.5;
   }
   for (const r of state.ripples) r.material.uniforms.uTime.value = elapsed;
-  if (L.heat && L.heat.visible) L.heat.material.opacity = (state.mode === 'combo' ? 0.42 : 0.9) * (0.88 + 0.12 * Math.sin(elapsed * 1.6));
+  if (L.heat && L.heat.visible) L.heat.material.opacity = (state.mode === 'combo' ? 0.44 : 0.9) * (0.88 + 0.12 * Math.sin(elapsed * 1.6));
   if (pointerDirty) { pointerDirty = false; pick(); }
   controls.update();
   if (bloomOn) composer.render(); else renderer.render(scene, camera);
@@ -916,6 +1539,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- boot ---------- */
+updateTimelineUI(timeline.getState());
 applyTheme(CONFIG.defaultTheme);
 frame();
 loadRegion(CONFIG.rootAdcode, CONFIG.rootName);

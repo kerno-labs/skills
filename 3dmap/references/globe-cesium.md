@@ -216,3 +216,40 @@ scene.postProcessStages.add(Cesium.PostProcessStageLibrary.createLensFlareStage(
 Performance: `globe.maximumScreenSpaceError` 1.5–2 (higher = fewer tiles), `globe.tileCacheSize`, `requestRenderMode: true`
 for static scenes (call `scene.requestRender()` on change), keep terrain fetch `maxZ ≤ 12–13` and upsample beyond.
 Loading overlay: hide when `globe.tileLoadProgressEvent` reports `0` and `globe.tilesLoaded`, plus a safety timeout.
+
+
+## GIS analysis
+
+Token-free terrain analysis features demonstrated in `templates/cesium-terrain.html`:
+
+### Real sun shadows
+```js
+viewer.shadows = true;
+viewer.terrainShadows = Cesium.ShadowMode.ENABLED;
+viewer.shadowMap.softShadows = true;
+viewer.shadowMap.size = 2048;
+viewer.shadowMap.maximumDistance = 120000;
+viewer.shadowMap.darkness = 0.48;
+```
+Requires `globe.enableLighting = true` and a realistic solar time via `viewer.clock.currentTime`.
+
+### Elevation contours & hypsometric ramp (`globe.material`)
+```js
+// Contours only (spacing in meters)
+const mat = Cesium.Material.fromType('ElevationContour');
+mat.uniforms.spacing = 200;
+mat.uniforms.width = 1.5;
+mat.uniforms.color = Cesium.Color.fromCssColorString('#ffd400').withAlpha(0.75);
+viewer.scene.globe.material = mat;
+
+// Clear material
+viewer.scene.globe.material = undefined;
+```
+To combine a hypsometric elevation color ramp with contour lines, build a composite `new Cesium.Material({ fabric: { type: 'ElevationRampContour', materials: { rampMaterial: { type: 'ElevationRamp', ... }, contourMaterial: { type: 'ElevationContour', ... } }, components: { diffuse: '...', alpha: '...' } } })` — see `setContourMode()` in `templates/cesium-terrain.html`.
+
+### 3D Viewshed / Line-of-Sight (LOS) without Cesium ion
+Share the decoded Terrarium DEM tile cache between `CustomHeightmapTerrainProvider` and a bilinear `sampleElevation(lng, lat)` helper:
+1. Pick observer coordinates via preset or `viewer.scene.globe.pick(viewer.camera.getPickRay(clickPos), viewer.scene)`.
+2. Cast a fan of azimuth rays (`N` rays × `M` distance steps), accounting for Earth curvature drop (`d^2 / (2 * R_earth)`).
+3. Track the running maximum elevation angle along each ray; any step whose angle falls below `maxAngle` is occluded (red polyline segment), otherwise visible (green polyline segment).
+4. Place all generated entities in a dedicated `Cesium.CustomDataSource('viewshed')` so toggling viewshed OFF removes everything in one `dataSource.entities.removeAll()` call.

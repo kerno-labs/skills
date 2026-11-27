@@ -59,7 +59,6 @@
     position: fixed; z-index: 10; background: var(--panel); color: var(--fg);
     backdrop-filter: blur(16px) saturate(1.5); -webkit-backdrop-filter: blur(16px) saturate(1.5);
     border: 1px solid var(--panel-border); border-radius: 18px; box-shadow: var(--shadow);
-    transition: background .4s, color .4s, border-color .4s;
   }
   /* ---- title ---- */
   #title { top: 20px; left: 20px; padding: 16px 20px 14px; min-width: 260px; }
@@ -72,14 +71,31 @@
   #title .stat span { font-size: 11px; color: var(--muted); }
   .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: middle;
     background: var(--accent); color: #fff; letter-spacing: 1px; font-weight: 600; }
-  /* ---- theme switcher ---- */
-  #themes { top: 20px; right: 20px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-  #themes .lbl { font-size: 11px; color: var(--muted); padding: 0 6px 2px; letter-spacing: 1px; }
+  /* ---- right stack (themes + weather) ---- */
+  #rightStack { position: fixed; top: 20px; right: 20px; z-index: 10; display: flex; flex-direction: column; gap: 12px; width: 170px; }
+  #rightStack .panel { position: static; }
+  #themes { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #themes .lbl, #weatherPanel .lbl { font-size: 11px; color: var(--muted); padding: 0 6px 2px; letter-spacing: 1px; }
   #themes button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 8px; border-radius: 12px;
     font-size: 13px; transition: background .2s, transform .2s; }
   #themes button:hover { background: rgba(127,127,127,.15); transform: translateX(-2px); }
   #themes button.on { background: rgba(127,127,127,.22); font-weight: 700; }
   #themes .sw { width: 22px; height: 22px; border-radius: 7px; border: 2px solid rgba(255,255,255,.8); box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+  /* ---- weather panel ---- */
+  #weatherPanel { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  #weatherBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #weatherBtns button { all: unset; cursor: pointer; text-align: center; padding: 6px 4px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: rgba(127,127,127,.14); color: var(--fg); transition: transform .15s; white-space: nowrap; }
+  #weatherBtns button:hover { background: rgba(127,127,127,.24); transform: translateY(-1px); }
+  #weatherBtns button.on { background: color-mix(in srgb, var(--accent) 88%, #1a1020); color: #ffffff;
+    font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,.35); box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 36%, transparent); }
+  .w-slider { padding: 2px 4px 0; display: flex; flex-direction: column; gap: 4px; transition: opacity .25s; }
+  .w-slider.dim { opacity: .42; }
+  .w-row { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .w-row b { color: var(--fg); font-variant-numeric: tabular-nums; }
+  .w-slider input[type="range"] { width: 100%; height: 4px; accent-color: var(--accent); cursor: pointer; }
+  #skyFlash { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0;
+    background: radial-gradient(circle at 50% 25%, rgba(235,246,255,.95), rgba(180,214,255,.45)); }
   /* ---- legend ---- */
   #legend { left: 20px; bottom: 20px; padding: 14px 16px; font-size: 12px; }
   #legend h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; }
@@ -135,7 +151,7 @@
   #error .box { max-width: 460px; padding: 26px 30px; border-radius: 18px; background: rgba(255,255,255,.75); box-shadow: 0 10px 40px rgba(0,0,0,.12); }
   #error h2 { margin: 0 0 8px; color: #c0392b; }
   #error button { margin-top: 14px; padding: 8px 18px; border: 0; border-radius: 10px; background: #ff7a59; color: #fff; font-weight: 700; cursor: pointer; }
-  @media (max-width: 760px) { #legend, #hint { display: none; } #title { min-width: 0; } #themes { top: auto; bottom: 86px; } }
+  @media (max-width: 760px) { #legend, #hint { display: none; } #title { min-width: 0; } #rightStack { top: auto; bottom: 86px; } }
 </style>
 <script type="importmap">
 { "imports": {
@@ -146,6 +162,7 @@
 </head>
 <body>
 <div id="app"></div>
+<div id="skyFlash"></div>
 <div id="labels"></div>
 <div id="tooltip"></div>
 
@@ -160,7 +177,22 @@
   </div>
 </div>
 
-<div id="themes" class="panel"><div class="lbl">主题风格</div></div>
+<div id="rightStack">
+  <div id="themes" class="panel"><div class="lbl">主题风格</div></div>
+  <div id="weatherPanel" class="panel">
+    <div class="lbl">动态天气</div>
+    <div id="weatherBtns">
+      <button type="button" data-weather="clear" class="on">☀ 晴</button>
+      <button type="button" data-weather="rain">🌧 雨</button>
+      <button type="button" data-weather="snow">❄ 雪</button>
+      <button type="button" data-weather="storm">⛈ 雷暴</button>
+    </div>
+    <div class="w-slider dim" id="weatherSliderBox">
+      <div class="w-row"><span>天气强度</span><b id="weatherVal">75%</b></div>
+      <input type="range" id="weatherIntensity" min="0.2" max="1" step="0.05" value="0.75">
+    </div>
+  </div>
+</div>
 
 <div id="legend" class="panel">
   <h3>地貌图例</h3>
@@ -204,9 +236,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
    CONFIG
 ============================================================================= */
 const params = new URLSearchParams(location.search);
+const VALID_WEATHERS = ['clear', 'rain', 'snow', 'storm'];
+const reqWeather = (params.get('weather') || '').toLowerCase();
+const reqIntensity = parseFloat(params.get('intensity'));
 const CONFIG = {
   seed: Number(params.get('seed')) || 20261127,
   theme: params.get('theme') || 'low-poly',
+  weather: VALID_WEATHERS.includes(reqWeather) ? reqWeather : 'clear',
+  weatherIntensity: Number.isFinite(reqIntensity) ? Math.max(0.2, Math.min(1, reqIntensity)) : 0.75,
   title: '云栖岛',
   size: 96,            // world units, square diorama edge length
   segments: 72,        // terrain grid resolution (72 → ~10k triangles)
@@ -328,6 +365,7 @@ function createNoise2D(rng) {
 const fbm = (noise, x, y, oct = 4) => { let a = 1, f = 1, s = 0, n = 0; for (let i = 0; i < oct; i++) { s += a * noise(x * f, y * f); n += a; a *= 0.5; f *= 2; } return s / n; };
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
 /** Places to pin. `find` picks a spot on the generated terrain; set `at:[x,z]` to force one. */
 const PLACES = [
@@ -428,6 +466,12 @@ const toonGradient = (() => { const t = new THREE.DataTexture(new Uint8Array([70
 
 function luminance(hex) { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
 
+let baseLights = { amb: 0.6, hemi: 0.65, sun: 2.8 };
+let weatherLights = { amb: 0.6, hemi: 0.65, sun: 2.8 };
+let weatherState = { mode: CONFIG.weather, intensity: CONFIG.weatherIntensity };
+const skyFlashEl = document.getElementById('skyFlash');
+const _cTmp1 = new THREE.Color(), _cTmp2 = new THREE.Color(), _cFlash = new THREE.Color('#e8f4ff');
+
 /** Restyle scene + UI for the current THEME (world geometry is rebuilt separately). */
 function applySceneTheme() {
   const T = THEME, X = EXT();
@@ -438,6 +482,7 @@ function applySceneTheme() {
   hemi.color.set(hl[0]); hemi.groundColor.set(hl[1]); hemi.intensity = hl[2] * CONFIG.light.hemi;
   const [dc, di] = T.lights.directional; sun.color.set(dc); sun.intensity = di * CONFIG.light.sun * (X.lightBoost || 1); amb.intensity *= X.lightBoost || 1;
   sun.position.set(...X.sunDir).normalize().multiplyScalar(160);
+  baseLights = { amb: amb.intensity, hemi: hemi.intensity, sun: sun.intensity };
   renderMode = T.postfx?.bloom ? 'bloom' : T.postfx?.outline ? 'outline' : 'plain';
   if (T.postfx?.bloom) { const b = T.postfx.bloom; bloomPass.strength = b.strength; bloomPass.radius = b.radius; bloomPass.threshold = Math.max(b.threshold, CONFIG.bloomThresholdMin); }
   outlineEffect = renderMode === 'outline'
@@ -454,7 +499,7 @@ function applySceneTheme() {
   r.setProperty('--font', T.font.family + ", 'PingFang SC', 'Microsoft YaHei', sans-serif");
   document.body.style.background = T.background;
   document.getElementById('legendRows').innerHTML = ['snow', 'rock', 'forest', 'grass', 'sand', 'seabed'].map(k =>
-    `<div class="row"><span class="chip" style="background:${k === 'seabed' ? (X.water || T.water) : X.biomes[k]}"></span>${BIOME_LABEL[k]}</div>`).join('');
+    `<div class="row"><span class="chip" style="background:${k === 'seabed' ? (X.water || T.water) : X.biomes[k]}"></span>${esc(BIOME_LABEL[k])}</div>`).join('');
   document.querySelectorAll('#themes button').forEach(b => b.classList.toggle('on', b.dataset.key === THEME_KEY));
 }
 
@@ -585,7 +630,10 @@ function buildWater(ctx) {
   const walls = new THREE.Mesh(wg, wm); walls.renderOrder = 3; ctx.group.add(walls);
 
   const attr = geo.attributes.position;
-  ctx.waveAt = (x, z, t) => 0.32 * (Math.sin(x * 0.33 + t * 1.1) * 0.5 + Math.sin(z * 0.41 - t * 0.85) * 0.35 + Math.sin((x + z) * 0.19 + t * 0.6) * 0.3);
+  ctx.waveAt = (x, z, t) => {
+    const k = weatherState.mode === 'storm' ? 1 + 0.65 * weatherState.intensity : weatherState.mode === 'rain' ? 1 + 0.25 * weatherState.intensity : 1;
+    return 0.32 * k * (Math.sin(x * 0.33 + t * 1.1) * 0.5 + Math.sin(z * 0.41 - t * 0.85) * 0.35 + Math.sin((x + z) * 0.19 + t * 0.6) * 0.3);
+  };
   ctx.updaters.push(t => {
     for (let v = 0; v < bx.length; v++) attr.array[v * 3 + 1] = ef[v] * ctx.waveAt(bx[v], bz[v], t);
     attr.needsUpdate = true;
@@ -703,6 +751,8 @@ function buildLighthouse(ctx) {
   const b1 = new THREE.Mesh(beamGeo, beamMat), b2 = new THREE.Mesh(beamGeo, beamMat); b2.rotation.y = Math.PI;
   pivot.add(b1, b2); g.add(pivot);
   const pl = new THREE.PointLight('#ffd27a', night ? 60 : 8, 26, 1.6); pl.position.y = lamp.position.y; g.add(pl);
+  ctx.lighthouseBeamMat = beamMat;
+  ctx.lighthouseBaseOpacity = night ? 0.55 : 0.22;
   ctx.group.add(g);
   ctx.updaters.push(t => { pivot.rotation.y = t * 0.9; });
   ctx.lighthouseTop = g.position.y + topY + 1.7;
@@ -728,6 +778,9 @@ function buildBoat(ctx) {
 
 function buildClouds(ctx) {
   const { rng, X } = ctx, geo = flat(new THREE.IcosahedronGeometry(1, 0)), mat = makeMat({ color: X.cloud, transparent: true, opacity: 0.94, roughness: 1, noOutline: true });
+  ctx.cloudMat = mat;
+  ctx.cloudBaseColor = new THREE.Color(X.cloud);
+  ctx.cloudWeatherColor = new THREE.Color(X.cloud);
   const clouds = [];
   for (let i = 0; i < CONFIG.cloudCount; i++) {
     const g = new THREE.Group(), n = 3 + Math.floor(rng() * 3);
@@ -739,7 +792,10 @@ function buildClouds(ctx) {
     g.position.set((rng() * 2 - 1) * 60, 17 + rng() * 5, (rng() * 2 - 1) * 45); g.userData.speed = 1.2 + rng() * 1.5;
     ctx.group.add(g); clouds.push(g);
   }
-  ctx.updaters.push((t, dt) => clouds.forEach(c => { c.position.x += c.userData.speed * dt; if (c.position.x > 64) c.position.x = -64; }));
+  ctx.updaters.push((t, dt) => {
+    const wind = weatherState.mode === 'storm' ? 1 + 1.35 * weatherState.intensity : weatherState.mode === 'rain' ? 1 + 0.45 * weatherState.intensity : 1;
+    clouds.forEach(c => { c.position.x += c.userData.speed * wind * dt; if (c.position.x > 64) c.position.x = -64; });
+  });
 }
 
 function buildPins(ctx) {
@@ -763,11 +819,11 @@ function buildPins(ctx) {
     const elev = Math.max(0, Math.round(heightAt(s.x, s.z) * CONFIG.metersPerUnit));
     const visitors = Math.round(2000 + rng() * 48000), rating = (4 + rng()).toFixed(1);
     const el = document.createElement('div'); el.className = 'pin-label'; el.style.setProperty('--c', color);
-    el.innerHTML = `<div class="pin-inner"><div class="pin-card"><div class="t">${pl.name}<span class="ty">${pl.type}</span></div>${pl.desc}
+    el.innerHTML = `<div class="pin-inner"><div class="pin-card"><div class="t">${esc(pl.name)}<span class="ty">${esc(pl.type)}</span></div>${esc(pl.desc)}
       <div class="kv"><span>海拔</span><b>${elev.toLocaleString('zh-CN')} 米</b></div>
       <div class="kv"><span>年访客 (示例)</span><b>${visitors.toLocaleString('zh-CN')} 人</b></div>
-      <div class="kv"><span>评分</span><b>★ ${rating}</b></div></div>
-      <div class="pin-name"><i>${pl.icon}</i>${pl.name}</div></div>`;
+      <div class="kv"><span>评分</span><b>★ ${esc(rating)}</b></div></div>
+      <div class="pin-name"><i>${esc(pl.icon)}</i>${esc(pl.name)}</div></div>`;
     labels.appendChild(el);
     const pin = { place: pl, group: g, ring, el, baseY: g.position.y, hover: 0, i, anchor: new THREE.Vector3() };
     head.userData.pin = cone.userData.pin = pin; ctx.pinHits.push(head, cone); ctx.pins.push(pin);
@@ -856,26 +912,289 @@ function updateHover() {
   if (!ht || ht.point.y < CONFIG.baseDepth + 0.5) { tooltip.style.opacity = 0; return; }
   const p = ht.point, h = world.heightAt(p.x, p.z), k = world.biomeOf(h, world.normalYAt(p.x, p.z), p.x, p.z);
   const X = EXT(), col = k === 'seabed' ? (X.water || THEME.water) : X.biomes[k];
-  tooltip.innerHTML = `<span class="dot" style="background:${col}"></span><b>${BIOME_LABEL[k]}</b> · ${h < 0 ? '水深' : '海拔'} ${Math.abs(Math.round(h * CONFIG.metersPerUnit)).toLocaleString('zh-CN')} 米`;
+  tooltip.innerHTML = `<span class="dot" style="background:${col}"></span><b>${esc(BIOME_LABEL[k])}</b> · ${h < 0 ? '水深' : '海拔'} ${Math.abs(Math.round(h * CONFIG.metersPerUnit)).toLocaleString('zh-CN')} 米`;
   tooltip.style.left = mouseX + 14 + 'px'; tooltip.style.top = mouseY + 14 + 'px'; tooltip.style.opacity = 1;
+}
+
+/* =============================================================================
+   WEATHER SYSTEM (inlined from snippets/weather.js, adapted for OrthographicCamera)
+============================================================================= */
+function createWeatherSystem(THREE, scene, opts = {}) {
+  const { area = 116, height = 44, yOffset = -2, rainCount = 2600, snowCount = 1600, onFlash = null } = opts;
+  const group = new THREE.Group();
+  group.name = 'weather-system';
+  scene.add(group);
+
+  let mode = 'clear', intensity = 0.75, flashEnergy = 0, nextBoltAt = 1.4, lastElapsed = 0;
+  let s = 918273;
+  const rnd = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+  // ---- Rain (LineSegments streaks falling in vertex shader) ----
+  const rainPos = new Float32Array(rainCount * 2 * 3);
+  const rainSeed = new Float32Array(rainCount * 2 * 3);
+  for (let i = 0; i < rainCount; i++) {
+    const x = (rnd() - 0.5) * area, y = rnd() * height, z = (rnd() - 0.5) * area;
+    const phase = rnd(), spd = 0.75 + rnd() * 0.55, base = i * 6;
+    rainPos.set([x, y, z, x, y, z], base);
+    rainSeed.set([phase, spd, 0, phase, spd, 1], base);
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+  rainGeo.setAttribute('aSeed', new THREE.BufferAttribute(rainSeed, 3));
+  const rainU = {
+    uTime: { value: 0 }, uHeight: { value: height }, uYOffset: { value: yOffset }, uSpeed: { value: 58 }, uStreak: { value: 2.3 },
+    uSlant: { value: new THREE.Vector2(1.4, 0.4) }, uColor: { value: new THREE.Color('#d6ecff') }, uOpacity: { value: 0.62 },
+  };
+  const rainMat = new THREE.ShaderMaterial({
+    uniforms: rainU, transparent: true, depthWrite: false, blending: THREE.NormalBlending,
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime, uHeight, uYOffset, uSpeed, uStreak;
+      uniform vec2 uSlant;
+      varying float vTip;
+      void main() {
+        vTip = aSeed.z;
+        vec3 p = position;
+        float fall = mod(p.y - uTime * uSpeed * aSeed.y + aSeed.x * uHeight, uHeight);
+        p.y = uYOffset + fall + vTip * uStreak;
+        p.x += (vTip * uSlant.x) + sin(uTime * 0.6 + aSeed.x * 6.28) * 0.35;
+        p.z += vTip * uSlant.y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity; varying float vTip;
+      void main() {
+        float a = mix(0.95, 0.16, vTip) * uOpacity;
+        gl_FragColor = vec4(uColor, a);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  rainMat.userData.outlineParameters = { visible: false };
+  const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
+  rainMesh.visible = false; rainMesh.frustumCulled = false; rainMesh.renderOrder = 6;
+  group.add(rainMesh);
+
+  // ---- Snow (soft circular points, OrthographicCamera-native point size via uZoom) ----
+  const snowPos = new Float32Array(snowCount * 3);
+  const snowSeed = new Float32Array(snowCount * 3);
+  for (let i = 0; i < snowCount; i++) {
+    snowPos.set([(rnd() - 0.5) * area, rnd() * height, (rnd() - 0.5) * area], i * 3);
+    snowSeed.set([rnd() * 6.283, 0.55 + rnd() * 0.65, 0.72 + rnd() * 0.95], i * 3);
+  }
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  snowGeo.setAttribute('aSeed', new THREE.BufferAttribute(snowSeed, 3));
+  const snowU = {
+    uTime: { value: 0 }, uHeight: { value: height }, uYOffset: { value: yOffset },
+    uSize: { value: 4.4 }, uZoom: { value: 1.0 }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+    uColor: { value: new THREE.Color('#ffffff') }, uOpacity: { value: 0.92 },
+  };
+  const snowMat = new THREE.ShaderMaterial({
+    uniforms: snowU, transparent: true, depthWrite: false,
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime, uHeight, uYOffset, uSize, uZoom, uPixelRatio;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        float h = mod(p.y - uTime * 5.6 * aSeed.y, uHeight);
+        p.y = uYOffset + h;
+        p.x += sin(uTime * 0.95 + aSeed.x + h * 0.11) * 2.1;
+        p.z += cos(uTime * 0.75 + aSeed.x * 1.3 + h * 0.09) * 1.7;
+        gl_PointSize = clamp(uSize * aSeed.z * uZoom * uPixelRatio, 2.2 * uPixelRatio, 15.0 * uPixelRatio);
+        vAlpha = smoothstep(0.0, 3.5, h) * smoothstep(uHeight, uHeight - 5.0, h);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity; varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float soft = smoothstep(1.0, 0.18, d);
+        gl_FragColor = vec4(uColor, soft * vAlpha * uOpacity);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  snowMat.userData.outlineParameters = { visible: false };
+  const snowMesh = new THREE.Points(snowGeo, snowMat);
+  snowMesh.visible = false; snowMesh.frustumCulled = false; snowMesh.renderOrder = 6;
+  group.add(snowMesh);
+
+  // ---- Lightning flash light (storm mode) ----
+  const boltLight = new THREE.PointLight('#d8eeff', 0, area * 2.4, 0.85);
+  boltLight.position.set(0, height * 0.88, 0);
+  group.add(boltLight);
+
+  function sync() {
+    const k = Math.max(0, Math.min(1, intensity));
+    rainMesh.visible = (mode === 'rain' || mode === 'storm') && k > 0.01;
+    snowMesh.visible = mode === 'snow' && k > 0.01;
+    rainGeo.setDrawRange(0, Math.floor(rainCount * (0.28 + 0.72 * k)) * 2);
+    snowGeo.setDrawRange(0, Math.floor(snowCount * (0.28 + 0.72 * k)));
+    rainU.uSpeed.value = mode === 'storm' ? 76 : 52;
+    rainU.uStreak.value = mode === 'storm' ? 3.5 : 2.3;
+    rainU.uSlant.value.set(mode === 'storm' ? 4.4 * k : 1.35 * k, mode === 'storm' ? 1.8 * k : 0.4 * k);
+    rainU.uOpacity.value = (mode === 'storm' ? 0.74 : 0.56) * (0.42 + 0.58 * k);
+    snowU.uOpacity.value = 0.92 * (0.42 + 0.58 * k);
+    if (mode === 'storm') {
+      nextBoltAt = lastElapsed + 0.55;
+    } else {
+      flashEnergy = 0; boltLight.intensity = 0;
+      if (onFlash) onFlash(0);
+    }
+  }
+
+  return {
+    group,
+    setType(next) { mode = next; sync(); },
+    setIntensity(v) { intensity = Math.max(0, Math.min(1, v)); sync(); },
+    setColor(rainHex, snowHex) {
+      if (rainHex) rainU.uColor.value.set(rainHex);
+      if (snowHex) snowU.uColor.value.set(snowHex);
+    },
+    getState() { return { mode, intensity, flashEnergy }; },
+    update(elapsed, dt, zoom = 1.0, pixelRatio = Math.min(window.devicePixelRatio, 2)) {
+      lastElapsed = elapsed;
+      rainU.uTime.value = elapsed;
+      snowU.uTime.value = elapsed;
+      snowU.uZoom.value = zoom;
+      snowU.uPixelRatio.value = pixelRatio;
+      if (mode === 'storm' && intensity > 0.15) {
+        if (elapsed >= nextBoltAt) {
+          flashEnergy = 0.9 + Math.random() * 0.45;
+          boltLight.position.set((Math.random() - 0.5) * area * 0.65, height * 0.85, (Math.random() - 0.5) * area * 0.65);
+          nextBoltAt = elapsed + 2.2 + Math.random() * (4.2 - 2.2 * intensity);
+        }
+        flashEnergy = Math.max(0, flashEnergy - dt * 4.8);
+        boltLight.intensity = flashEnergy * 240 * intensity;
+        if (onFlash) onFlash(flashEnergy * intensity);
+      } else if (flashEnergy > 0) {
+        flashEnergy = 0; boltLight.intensity = 0;
+        if (onFlash) onFlash(0);
+      }
+    },
+    dispose() {
+      rainGeo.dispose(); rainMat.dispose();
+      snowGeo.dispose(); snowMat.dispose();
+      scene.remove(group);
+    },
+  };
+}
+
+function handleLightningFlash(flash) {
+  const f = Math.max(0, Math.min(1.4, flash));
+  sun.intensity = weatherLights.sun + f * 2.2;
+  amb.intensity = weatherLights.amb + f * 1.15;
+  hemi.intensity = weatherLights.hemi + f * 0.85;
+  if (world?.cloudMat && world?.cloudWeatherColor) {
+    world.cloudMat.color.copy(world.cloudWeatherColor).lerp(_cFlash, Math.min(0.75, f * 0.65));
+  }
+  skyFlashEl.style.opacity = f > 0.005 ? Math.min(0.32, f * 0.28).toFixed(3) : '0';
+}
+
+const weather = createWeatherSystem(THREE, scene, { area: 116, height: 44, yOffset: -2, onFlash: handleLightningFlash });
+
+/** Sync sky tint, fog density, lighting, cloud shading, and lighthouse beam with current weather + theme. */
+function applyWeatherEnv() {
+  const { mode, intensity: k } = weatherState;
+  const T = THEME, X = EXT(), dark = luminance(T.background) < 0.35;
+  const baseGrad = T.backgroundGradient || [T.background, T.background];
+
+  // 1. Sky background & fog
+  if (mode === 'clear') {
+    if (scene.background) scene.background.dispose();
+    scene.background = gradientTexture(baseGrad, X.glow);
+    scene.fog = null;
+    weatherLights = { ...baseLights };
+  } else {
+    const tintTop = mode === 'storm' ? (dark ? '#181426' : '#4a5a72') : mode === 'rain' ? (dark ? '#221c34' : '#7f9cb8') : (dark ? '#2b223d' : '#c9dced');
+    const tintBot = mode === 'storm' ? (dark ? '#090712' : '#2d3b4e') : mode === 'rain' ? (dark ? '#110d1b' : '#5f7c99') : (dark ? '#150f20' : '#a9c0d6');
+    const mixAmt = mode === 'storm' ? 0.55 + 0.38 * k : mode === 'rain' ? 0.36 + 0.34 * k : 0.25 + 0.30 * k;
+    const topCol = '#' + _cTmp1.set(baseGrad[0]).lerp(_cTmp2.set(tintTop), mixAmt).getHexString();
+    const botCol = '#' + _cTmp1.set(baseGrad[1]).lerp(_cTmp2.set(tintBot), mixAmt).getHexString();
+    const glowCol = mode === 'storm' ? 'rgba(130,165,210,.14)' : mode === 'rain' ? 'rgba(210,230,248,.22)' : 'rgba(255,255,255,.42)';
+    if (scene.background) scene.background.dispose();
+    scene.background = gradientTexture([topCol, botCol], glowCol);
+
+    // Ortho camera sits at distance ~400; island spans depth ~340..460
+    const fogFar = mode === 'storm' ? lerp(660, 485, k) : mode === 'rain' ? lerp(760, 555, k) : lerp(750, 530, k);
+    scene.fog = new THREE.Fog(botCol, mode === 'storm' ? 330 : 345, fogFar);
+
+    const sunMul = mode === 'storm' ? 1 - 0.50 * k : mode === 'rain' ? 1 - 0.32 * k : 1 - 0.16 * k;
+    const ambMul = mode === 'storm' ? 1 - 0.24 * k : mode === 'rain' ? 1 - 0.12 * k : 1 + 0.08 * k;
+    const hemiMul = mode === 'storm' ? 1 - 0.30 * k : mode === 'rain' ? 1 - 0.16 * k : 1.0;
+    weatherLights = { sun: baseLights.sun * sunMul, amb: baseLights.amb * ambMul, hemi: baseLights.hemi * hemiMul };
+  }
+  sun.intensity = weatherLights.sun;
+  amb.intensity = weatherLights.amb;
+  hemi.intensity = weatherLights.hemi;
+  skyFlashEl.style.opacity = '0';
+
+  // 2. Rain/snow contrast colors matched to theme brightness
+  weather.setColor(
+    mode === 'storm' ? (dark ? '#b6dcff' : '#d8eeff') : (dark ? '#a8d8ff' : '#e6f4ff'),
+    dark ? '#f5f0ff' : '#ffffff'
+  );
+
+  // 3. Clouds darken in rain/storm
+  if (world?.cloudMat && world?.cloudBaseColor) {
+    const targetHex = mode === 'storm' ? '#3d4859' : mode === 'rain' ? '#8c9eb0' : mode === 'snow' ? '#e2ebf4' : null;
+    const cloudMix = mode === 'storm' ? 0.55 + 0.30 * k : mode === 'rain' ? 0.32 + 0.26 * k : mode === 'snow' ? 0.22 * k : 0;
+    world.cloudWeatherColor.copy(world.cloudBaseColor);
+    if (targetHex) world.cloudWeatherColor.lerp(_cTmp1.set(targetHex), cloudMix);
+    world.cloudMat.color.copy(world.cloudWeatherColor);
+  }
+
+  // 4. Lighthouse beam shines brighter through rain/storm
+  if (world?.lighthouseBeamMat) {
+    const boost = mode === 'storm' ? 0.34 * k : mode === 'rain' ? 0.16 * k : 0;
+    world.lighthouseBeamMat.uniforms.uOpacity.value = Math.min(0.75, world.lighthouseBaseOpacity + boost);
+  }
+
+  // 5. Sync UI controls
+  document.querySelectorAll('#weatherBtns button').forEach(b => b.classList.toggle('on', b.dataset.weather === mode));
+  document.getElementById('weatherVal').textContent = Math.round(k * 100) + '%';
+  document.getElementById('weatherIntensity').value = String(k);
+  document.getElementById('weatherSliderBox').classList.toggle('dim', mode === 'clear');
+}
+
+function setWeather(mode, intensity = weatherState.intensity) {
+  if (!VALID_WEATHERS.includes(mode)) return;
+  weatherState.mode = mode;
+  weatherState.intensity = Math.max(0.2, Math.min(1, intensity));
+  weather.setType(weatherState.mode);
+  weather.setIntensity(weatherState.intensity);
+  applyWeatherEnv();
 }
 
 function setTheme(key) {
   if (!THEMES[key]) return;
   THEME_KEY = key; THEME = THEMES[key];
-  applySceneTheme(); buildWorld(world ? world.seed : CONFIG.seed);
+  applySceneTheme(); buildWorld(world ? world.seed : CONFIG.seed); applyWeatherEnv();
 }
 const themesEl = document.getElementById('themes');
 for (const [key, t] of Object.entries(THEMES)) {
   const b = document.createElement('button'); b.dataset.key = key;
   const sw = THEME_EXT[key];
-  b.innerHTML = `<span class="sw" style="background:linear-gradient(135deg, ${sw.biomes.grass} 0 45%, ${sw.water || t.water} 45% 75%, ${t.accent[0]} 75%)"></span>${t.label}`;
+  b.innerHTML = `<span class="sw" style="background:linear-gradient(135deg, ${sw.biomes.grass} 0 45%, ${sw.water || t.water} 45% 75%, ${t.accent[0]} 75%)"></span>${esc(t.label)}`;
   b.onclick = () => setTheme(key); themesEl.appendChild(b);
 }
+document.getElementById('weatherBtns').addEventListener('click', e => {
+  const b = e.target.closest('button[data-weather]');
+  if (b) setWeather(b.dataset.weather);
+});
+document.getElementById('weatherIntensity').addEventListener('input', e => {
+  const v = parseFloat(e.target.value);
+  setWeather(weatherState.mode, Number.isFinite(v) ? v : 0.75);
+});
 const btnRotate = document.getElementById('btnRotate');
 function updateRotateBtn() { btnRotate.textContent = controls.autoRotate ? '⏸ 自动旋转' : '▶ 自动旋转'; }
 btnRotate.onclick = () => { controls.autoRotate = !controls.autoRotate; updateRotateBtn(); };
-document.getElementById('btnRegen').onclick = () => buildWorld(Math.floor(Math.random() * 1e9));
+document.getElementById('btnRegen').onclick = () => { buildWorld(Math.floor(Math.random() * 1e9)); applyWeatherEnv(); };
 document.getElementById('btnReset').onclick = () => { selectPin(null); focusTo(HOME.target, HOME.zoom); };
 
 /* =============================================================================
@@ -910,6 +1229,7 @@ function loop(now = performance.now()) {
   }
   controls.update(dt);
   world.updaters.forEach(fn => fn(elapsed, dt));
+  weather.update(elapsed, dt, camera.zoom, renderer.getPixelRatio());
   updateHover();
   updateLabels();
   render();
@@ -920,6 +1240,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !r
 try {
   applySceneTheme();
   buildWorld(CONFIG.seed);
+  setWeather(CONFIG.weather, CONFIG.weatherIntensity);
   updateRotateBtn();
   loop();
   window.__MAP_READY = true;

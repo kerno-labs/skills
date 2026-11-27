@@ -206,3 +206,31 @@ if (tourFocus && !hovered) anchorTooltipTo(tourFocus);
 - Pause the tour when the user drags (`controls.addEventListener('start', () => setTour(false))`) if the dashboard is interactive; keep it running for unattended 大屏.
 - Sync the ranking list: add `.on` to the list item of `tourFocus`.
 - Pause everything on `document.hidden` (cancel rAF; reset `last = performance.now()` on resume so `dt` doesn't spike).
+
+
+## Timeline
+
+Smooth time-series animation across discrete keyframes (years, months, hours) using `snippets/timeline.js` (`createTimeline`, `lerpValues`), demonstrated in `templates/bars-heatmap-province.html`.
+
+```js
+const tl = createTimeline({
+  frames: ['2016','2017','2018','2019','2020','2021','2022','2023','2024','2025','2026'],
+  secondsPerFrame: 1.4,
+  playing: true,
+  onUpdate: ({ index, nextIndex, t, label, cursor }) => {
+    for (const item of items) {
+      const v = item.series[index] + (item.series[nextIndex] - item.series[index]) * t;
+      item.bar.scale.z = heightFor(v);
+      item.topUniform.value.copy(rampColor(v / globalMax));
+    }
+    yearEl.textContent = label;
+    slider.value = cursor.toFixed(2);
+  },
+});
+// inside rAF loop: tl.tick(dt);
+```
+
+Performance tips:
+- Normalize bar heights and color ramps against a fixed `globalMax` across all keyframes (so bars visibly grow/shrink over time instead of rescaling every frame).
+- Throttle expensive 2D canvas redraws (like heatmaps) and DOM ranking list re-sorts to ~5–6 Hz during playback (`elapsed - lastHeatAt > 0.16`) while updating GPU bar heights/colors every frame at 60 fps.
+- Bind `Space` to `tl.toggle()` and pause `tl` automatically when `document.hidden`.

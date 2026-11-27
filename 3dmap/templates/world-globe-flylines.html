@@ -61,7 +61,7 @@
   .panel h3{font-size:14px;letter-spacing:2px;margin-bottom:12px;display:flex;align-items:center;gap:8px}
   .panel h3::before{content:"";width:4px;height:14px;border-radius:2px;background:linear-gradient(var(--accent),var(--accent2))}
   #statPanel{left:20px;top:100px}
-  #legendPanel{right:20px;top:100px;width:236px}
+  #legendPanel{right:20px;top:100px;width:254px}
   .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
   .kpi{padding:8px 4px;border-radius:10px;text-align:center;background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--line)}
   .kpi b{display:block;font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums;text-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent)}
@@ -73,14 +73,23 @@
   #routes li span b{font-weight:400;color:var(--muted);margin:0 4px}
   .ramp{height:10px;border-radius:5px;border:1px solid var(--line)}
   .ramp-lbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:5px 0 12px}
-  .lg-item{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:8px}
+  .lg-item{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:7px}
   .lg-item s{flex:none;text-decoration:none}
-  .toggles{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .toggles{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);display:grid;grid-template-columns:1fr 1fr;gap:7px 8px}
   .toggles label{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;user-select:none}
   .toggles input{accent-color:var(--accent)}
+  .sun-ctrl{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:6px}
+  .sun-ctrl .sun-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted)}
+  .sun-ctrl .sun-head b{color:var(--accent);font-variant-numeric:tabular-nums;font-weight:600}
+  .sun-ctrl input[type="range"]{width:100%;height:4px;accent-color:var(--accent);cursor:pointer;background:color-mix(in srgb,var(--accent) 22%,transparent);border-radius:4px}
+  .sun-ctrl.dim{opacity:.42}
+  .export-row{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .export-row button{font-size:12px;padding:6px 8px;display:flex;align-items:center;justify-content:center;gap:4px;transition:border-color .2s,background .2s,box-shadow .2s}
+  .export-row button:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent)}
+  .export-row button.rec-on{border-color:#ff5d73;color:#ff8fa0;background:rgba(255,93,115,.18);box-shadow:0 0 12px rgba(255,93,115,.35)}
   #themeBox{position:fixed;right:20px;bottom:24px;z-index:4;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
   #themeBox .ttl{color:var(--muted);letter-spacing:2px}
-  #themeChips{display:flex;gap:6px;flex-wrap:wrap;max-width:236px}
+  #themeChips{display:flex;gap:6px;flex-wrap:wrap;max-width:254px}
   button{font:inherit;color:var(--fg);background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid var(--line);border-radius:8px;padding:4px 9px;cursor:pointer}
   #themeChips button{display:flex;align-items:center;gap:6px;font-size:12px}
   #themeChips button s{width:10px;height:10px;border-radius:50%;text-decoration:none}
@@ -142,8 +151,20 @@
   <div class="toggles">
     <label><input type="checkbox" id="tRotate" checked>自动旋转</label>
     <label><input type="checkbox" id="tLines" checked>飞线</label>
+    <label><input type="checkbox" id="tClouds" checked>云层</label>
+    <label><input type="checkbox" id="tSatellites" checked>卫星</label>
+    <label><input type="checkbox" id="tBars" checked>3D 柱状</label>
+    <label><input type="checkbox" id="tDayNight" checked>昼夜</label>
     <label><input type="checkbox" id="tLabels" checked>城市标签</label>
     <label><input type="checkbox" id="tBorders" checked>国界线</label>
+  </div>
+  <div class="sun-ctrl" id="sunCtrl">
+    <div class="sun-head"><span>太阳方位 (UTC)</span><b id="sunVal">01:00 UTC</b></div>
+    <input type="range" id="sunSlider" min="0" max="24" step="0.25" value="1">
+  </div>
+  <div class="export-row">
+    <button id="btnShot" type="button">📷 截图</button>
+    <button id="btnRec" type="button">⏺ 录屏</button>
   </div>
 </aside>
 
@@ -181,11 +202,14 @@ const CONFIG = {
   idCanvas: [2048, 1024], // equirect raster for land mask + picking
   camera: { fov: 42, lookAt: [112, 22], distance: 330 },
   autoRotateSpeed: 0.45,
-  sunMode: 'showcase',    // 'realtime' = true sub-solar point from UTC now; 'showcase' = terminator placed beside the initial view
+  sunHour: 1.0,           // 0..24 UTC (1.0 UTC puts dramatic terminator along western limb of East Asia view)
+  dayNight: true,
   defaultTheme: 'tech-blue',
   seed: 9527
 };
 const QS = new URLSearchParams(location.search);
+if (QS.has('sunHour')) { const sh = parseFloat(QS.get('sunHour')); if (Number.isFinite(sh)) CONFIG.sunHour = ((sh % 24) + 24) % 24; }
+if (QS.get('dayNight') === '0' || QS.get('dayNight') === 'false') CONFIG.dayNight = false;
 
 /* =============================================================================
  * THEME  (copied from themes/themes.json — family includes "globe")
@@ -218,6 +242,7 @@ function applyThemeCSS(t) {
  * ===========================================================================*/
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const fmt = v => Math.round(v).toLocaleString('zh-CN');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
 const CITIES = [
   ['北京', 116.40, 39.90, 1], ['上海', 121.47, 31.23, 1], ['香港', 114.17, 22.32, 0], ['东京', 139.69, 35.69, 0],
@@ -318,37 +343,118 @@ function makeBackground(t) {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; return tex;
 }
 
-/* ---------- shaders ---------- */
+/* ---------- shaders (Apple Metal / WebGL2 safe) ---------- */
 const FRESNEL_VS = `varying vec3 vN; varying vec3 vV; varying vec3 vW;
   void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vec4 mv = viewMatrix*w; vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`;
-const ATMO_FS = `uniform vec3 uColor; uniform float uIntensity; varying vec3 vN; varying vec3 vV;
+const ATMO_FS = `uniform vec3 uColor; uniform float uIntensity; uniform vec3 uSun; uniform float uDayNight; varying vec3 vN; varying vec3 vV; varying vec3 vW;
   void main(){ float d = dot(vN, vV); float s = smoothstep(0., .52, -d); float a = pow(max(s, 1e-4), 2.2) * step(1e-4, s);
-  gl_FragColor = vec4(uColor, a * uIntensity);
+  float l = dot(normalize(vW), normalize(uSun));
+  float sunMod = mix(1., .26 + .68 * smoothstep(-.25, .35, l), uDayNight);
+  gl_FragColor = vec4(uColor, a * uIntensity * sunMod);
   #include <colorspace_fragment>
   }`;
-const BASE_FS = `uniform vec3 uColor; uniform vec3 uRim; uniform float uOpacity; uniform float uTime; uniform float uScan;
+const BASE_FS = `uniform vec3 uColor; uniform vec3 uRim; uniform vec3 uSun; uniform vec3 uTermColor; uniform float uDayNight; uniform float uOpacity; uniform float uTime; uniform float uScan;
   varying vec3 vN; varying vec3 vV; varying vec3 vW;
-  void main(){ float f = pow(max(1. - max(dot(vN, vV), 0.), 1e-4), 2.6);
-    vec3 c = uColor + uRim * f * .7;
+  void main(){ float rf = 1. - clamp(dot(vN, vV), 0., 1.); float f = pow(max(rf, 1e-4), 2.8) * step(1e-4, rf);
+    vec3 wn = normalize(vW);
+    float l = dot(wn, normalize(uSun));
+    float dayK = smoothstep(-.13, .20, l);
+    float shade = mix(1., mix(.18, .95 + .26 * max(l, 0.), dayK), uDayNight);
+    float tl = l / .085;
+    float term = exp(-tl * tl) * uDayNight;
+    vec3 c = uColor * shade + uRim * f * mix(.52, .18 + .46 * dayK, uDayNight) + uTermColor * term * .26;
     float dy = (vW.y - (mod(uTime*30., 260.) - 130.))/3.;
     float band = uScan * exp(-dy * dy);
     float lines = uScan * .35 * step(.5, fract(vW.y*.5));
     c += uRim * (band*1.2 + lines*.15);
-    gl_FragColor = vec4(c, uOpacity + f*.5 + band*.4);
+    gl_FragColor = vec4(c, min(1., uOpacity + f*.45 + band*.4));
     #include <colorspace_fragment>
   }`;
-const DAYNIGHT_FS = `uniform sampler2D uDay; uniform sampler2D uNight; uniform vec3 uSun; uniform vec3 uRim;
+const DAYNIGHT_FS = `uniform sampler2D uDay; uniform sampler2D uNight; uniform vec3 uSun; uniform vec3 uRim; uniform float uDayNight;
   varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv2;
   void main(){
     vec3 n = normalize(vW);
     float l = dot(n, normalize(uSun));
-    float k = smoothstep(-.12, .22, l);
-    vec3 day = texture2D(uDay, vUv2).rgb * (.25 + .95*max(l, 0.));
-    vec3 night = texture2D(uNight, vUv2).rgb * vec3(1.25, 1.05, .8) * 1.6;
+    float k = mix(1., smoothstep(-.12, .20, l), uDayNight);
+    float dayLit = mix(1.05, .25 + .98 * max(l, 0.), uDayNight);
+    vec3 day = texture2D(uDay, vUv2).rgb * dayLit;
+    vec3 night = texture2D(uNight, vUv2).rgb * vec3(1.25, 1.05, .8) * 1.65;
     vec3 c = mix(night, day, k);
-    float f = pow(max(1. - max(dot(vN, vV), 0.), 1e-4), 3.);
-    c += uRim * f * (.25 + .75*k);
+    float tl = (l + .01) / .068;
+    float twi = exp(-tl * tl) * uDayNight;
+    c += vec3(1., .48, .20) * twi * .17;
+    float rf = 1. - clamp(dot(vN, vV), 0., 1.);
+    float f = pow(max(rf, 1e-4), 3.) * step(1e-4, rf);
+    c += uRim * f * (.22 + .72*k);
     gl_FragColor = vec4(c, 1.);
+    #include <colorspace_fragment>
+  }`;
+const DOTS_VS = `attribute vec3 aDotColor; varying vec3 vCol; varying vec3 vW;
+  void main(){ vCol = aDotColor; vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
+const DOTS_FS = `uniform vec3 uSun; uniform vec3 uTermColor; uniform float uDayNight; uniform float uOpacity; varying vec3 vCol; varying vec3 vW;
+  void main(){
+    vec3 wn = normalize(vW);
+    float l = dot(wn, normalize(uSun));
+    float dayK = smoothstep(-.13, .19, l);
+    float shade = mix(1., mix(.30, .92 + .14 * max(l, 0.), dayK), uDayNight);
+    float tl = l / .085;
+    float term = exp(-tl * tl) * uDayNight;
+    vec3 c = vCol * shade + uTermColor * term * .20;
+    gl_FragColor = vec4(c, uOpacity);
+    #include <colorspace_fragment>
+  }`;
+const CLOUD_VS = `varying vec2 vUv; varying vec3 vW; varying vec3 vN; varying vec3 vV;
+  void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; vec4 mv = viewMatrix * w;
+    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
+const CLOUD_FS = `uniform sampler2D uCloudTex; uniform vec3 uSun; uniform vec3 uColor; uniform float uOpacity; uniform float uDayNight;
+  varying vec2 vUv; varying vec3 vW; varying vec3 vN; varying vec3 vV;
+  void main(){
+    float density = texture2D(uCloudTex, vUv).a;
+    if (density < .01) discard;
+    vec3 wn = normalize(vW);
+    float l = dot(wn, normalize(uSun));
+    float dayK = smoothstep(-.16, .26, l);
+    float lit = mix(1., mix(.16, .88 + .24 * max(l, 0.), dayK), uDayNight);
+    float tl = (l + .015) / .09;
+    float twi = exp(-tl * tl) * uDayNight;
+    vec3 c = uColor * lit + vec3(1., .56, .32) * twi * .18;
+    float limb = smoothstep(0., .28, max(dot(vN, vV), 0.));
+    float a = density * uOpacity * mix(1., mix(.24, 1., dayK), uDayNight) * (.45 + .55 * limb);
+    gl_FragColor = vec4(c, a);
+    #include <colorspace_fragment>
+  }`;
+const BAR_VS = `varying float vH; varying vec3 vN; varying vec3 vV;
+  void main(){ vH = clamp(position.y, 0., 1.); vec4 mv = modelViewMatrix * vec4(position, 1.);
+    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
+const BAR_FS = `uniform vec3 uColorBot; uniform vec3 uColorTop; uniform float uTime; uniform float uPhase;
+  varying float vH; varying vec3 vN; varying vec3 vV;
+  void main(){
+    float h = clamp(vH, 0., 1.);
+    float h2 = h * h;
+    vec3 col = mix(uColorBot, uColorTop, h);
+    float pt = (fract(h - uTime * .45 + uPhase) - .5) * 6.;
+    float pulse = exp(-pt * pt);
+    float cap = smoothstep(.86, 1., h);
+    float nv = abs(dot(vN, vV));
+    float rim = (1. - nv) * (1. - nv);
+    col = col * (.74 + .34 * h2 + .18 * rim) + uColorTop * (cap * .32 + pulse * .14);
+    gl_FragColor = vec4(col, mix(.58, .94, h));
+    #include <colorspace_fragment>
+  }`;
+const SCAN_CONE_VS = `varying float vH; varying vec3 vN; varying vec3 vV;
+  void main(){ vH = clamp(position.y, 0., 1.); vec4 mv = modelViewMatrix * vec4(position, 1.);
+    vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`;
+const SCAN_CONE_FS = `uniform vec3 uColor; uniform float uTime; uniform float uPhase;
+  varying float vH; varying vec3 vN; varying vec3 vV;
+  void main(){
+    float edge = abs(dot(vN, vV));
+    float rim = 1. - edge;
+    float beam = mix(.22, 1., rim * rim);
+    float wave = .74 + .26 * sin(vH * 18. + uTime * 3.5 + uPhase * 6.283);
+    float fade = smoothstep(0., .16, vH) * smoothstep(1., .50, vH);
+    float foot = smoothstep(.07, 0., vH) * .42;
+    float a = fade * beam * wave * .14 + foot * .12;
+    gl_FragColor = vec4(uColor * .88, a);
     #include <colorspace_fragment>
   }`;
 const FLY_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
@@ -372,9 +478,12 @@ const RIPPLE_FS = `uniform vec3 uColor; uniform float uTime; uniform float uPhas
 /* =============================================================================
  * LAYERS
  * ===========================================================================*/
-const S = { topo: null, countries: null, idData: null, textures: null, routes: makeRoutes(), cityObjs: [], flylines: [], ripples: [],
-  layers: {}, hoverCountry: -1, hoverCity: null, base: null };
+const S = { topo: null, countries: null, idData: null, textures: null, cloudTex: null,
+  routes: makeRoutes(), cityObjs: [], flylines: [], ripples: [], bars: [], satellites: [], scanCones: [],
+  layers: {}, hoverCountry: -1, hoverCity: null, base: null,
+  sunHour: CONFIG.sunHour, dayNight: CONFIG.dayNight, sunDir: new THREE.Vector3(1, 0, 0) };
 const cityByName = Object.fromEntries(CITIES.map(c => [c.name, c]));
+const UP = new THREE.Vector3(0, 1, 0);
 
 function disposeObject(obj) {
   obj.traverse(o => {
@@ -409,18 +518,80 @@ function countryAt(lng, lat) {
   return i < S.countries.features.length ? i : -1;
 }
 
+/** Seamless procedural soft fBM cloud CanvasTexture sampled on unit sphere (generated once). */
+function buildCloudTexture() {
+  if (S.cloudTex) return S.cloudTex;
+  const W = 640, H = 320;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H), data = img.data;
+  const hash = (x, y, z) => {
+    let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647);
+    n = (n ^ (n >>> 13)) | 0;
+    n = Math.imul(n, 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const noise3 = (x, y, z) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    const xf = x - xi, yf = y - yi, zf = z - zi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+    const c000 = hash(xi, yi, zi), c100 = hash(xi + 1, yi, zi);
+    const c010 = hash(xi, yi + 1, zi), c110 = hash(xi + 1, yi + 1, zi);
+    const c001 = hash(xi, yi, zi + 1), c101 = hash(xi + 1, yi, zi + 1);
+    const c011 = hash(xi, yi + 1, zi + 1), c111 = hash(xi + 1, yi + 1, zi + 1);
+    return lerp(lerp(lerp(c000, c100, u), lerp(c010, c110, u), v), lerp(lerp(c001, c101, u), lerp(c011, c111, u), v), w);
+  };
+  const fbm3 = (x, y, z, oct) => {
+    let sum = 0, amp = 0.5, freq = 1, norm = 0;
+    for (let i = 0; i < oct; i++) { sum += amp * noise3(x * freq, y * freq, z * freq); norm += amp; amp *= 0.52; freq *= 2.04; }
+    return sum / norm;
+  };
+  for (let py = 0; py < H; py++) {
+    const lat = (0.5 - (py + 0.5) / H) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+    const belt = 0.90 + 0.14 * Math.cos(lat * 3.0) - 0.16 * Math.abs(sl);
+    for (let px = 0; px < W; px++) {
+      const lon = ((px + 0.5) / W - 0.5) * Math.PI * 2;
+      const sx = cl * Math.cos(lon), sy = sl, sz = -cl * Math.sin(lon);
+      const wx = fbm3(sx * 2.4 + 3.1, sy * 3.2, sz * 2.4 - 1.7, 2) - 0.5;
+      const wz = fbm3(sx * 2.4 - 2.3, sy * 3.2 + 4.5, sz * 2.4 + 2.9, 2) - 0.5;
+      const n = fbm3((sx + wx * 0.55) * 3.2, (sy + wx * 0.18) * 4.8, (sz + wz * 0.55) * 3.2, 4) * belt;
+      const t = Math.max(0, Math.min(1, (n - 0.44) / 0.34));
+      const a = t * t * (3 - 2 * t);
+      const o = (py * W + px) * 4;
+      data[o] = 255; data[o + 1] = 255; data[o + 2] = 255; data[o + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true;
+  S.cloudTex = tex;
+  return tex;
+}
+
+function terminatorColor() {
+  if (themeKey === 'tech-blue') return '#58d8ff';
+  if (themeKey === 'sunset-warm') return '#ff9e64';
+  if (themeKey === 'dark-elegant') return '#f0c674';
+  return THEME.accent[0];
+}
+
 function buildBase(style) {
   const geo = new THREE.SphereGeometry(R, 96, 64);
   let mat;
   if (style === 'texture') {
     mat = new THREE.ShaderMaterial({
-      uniforms: { uDay: { value: S.textures.day }, uNight: { value: S.textures.night }, uSun: { value: CONFIG.sunMode === 'realtime' ? sunDirection() : ll2v(CONFIG.camera.lookAt[0] + 55, 12, 1) }, uRim: { value: C('#6fb7ff') } },
+      uniforms: { uDay: { value: S.textures.day }, uNight: { value: S.textures.night }, uSun: { value: S.sunDir.clone() },
+        uRim: { value: C('#6fb7ff') }, uDayNight: { value: S.dayNight ? 1 : 0 } },
       vertexShader: FRESNEL_VS.replace('varying vec3 vW;', 'varying vec3 vW; varying vec2 vUv2;').replace('vW = w.xyz;', 'vW = w.xyz; vUv2 = uv;'),
       fragmentShader: DAYNIGHT_FS });
   } else {
     const holo = style === 'holo';
     mat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: C(holo ? '#000000' : THEME.land.side).multiplyScalar(holo ? 1 : 0.55) }, uRim: { value: C(THEME.border.glow || THEME.border.color) },
+      uniforms: { uColor: { value: C(holo ? '#000000' : THEME.land.side).multiplyScalar(holo ? 1 : 0.65) },
+        uRim: { value: C(THEME.border.glow || THEME.border.color) },
+        uSun: { value: S.sunDir.clone() }, uTermColor: { value: C(terminatorColor()) },
+        uDayNight: { value: S.dayNight ? 1 : 0 },
         uOpacity: { value: holo ? 0.05 : 1 }, uTime: { value: 0 }, uScan: { value: holo ? 1 : 0 } },
       vertexShader: FRESNEL_VS, fragmentShader: BASE_FS, transparent: holo });   // depthWrite stays on so the far hemisphere is hidden
   }
@@ -438,17 +609,39 @@ function buildDots(style) {
   }
   const holo = style === 'holo';
   const geo = new THREE.CircleGeometry(CONFIG.dotSize * (holo ? 0.8 : 1), 6);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ transparent: true, opacity: holo ? 0.85 : 0.95, side: THREE.DoubleSide }), keep.length);
+  const dotColors = new Float32Array(keep.length * 3);
   const grad = THEME.land.gradientTop || [THEME.ramp[2], THEME.ramp[4]];
   const c0 = C(grad[0]), c1 = C(grad[1]), tmp = new THREE.Color(), dummy = new THREE.Object3D(), rnd = mulberry32(3);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uSun: { value: S.sunDir.clone() }, uTermColor: { value: C(terminatorColor()) },
+      uDayNight: { value: S.dayNight ? 1 : 0 }, uOpacity: { value: holo ? 0.85 : 0.95 } },
+    vertexShader: DOTS_VS, fragmentShader: DOTS_FS, transparent: true, side: THREE.DoubleSide });
+  const mesh = new THREE.InstancedMesh(geo, mat, keep.length);
   keep.forEach(([v, lat], i) => {
     dummy.position.copy(v).multiplyScalar(R + 0.25); dummy.lookAt(v.clone().multiplyScalar(R * 2)); dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
-    tmp.copy(c0).lerp(c1, (lat + 60) / 140 + (rnd() - 0.5) * 0.25).multiplyScalar((holo ? 0.45 : 0.75) + rnd() * 0.35);
-    mesh.setColorAt(i, tmp);
+    tmp.copy(c0).lerp(c1, Math.min(1, Math.max(0, (lat + 60) / 140 + (rnd() - 0.5) * 0.25))).multiplyScalar((holo ? 0.48 : 0.78) + rnd() * 0.34);
+    dotColors[i * 3] = tmp.r; dotColors[i * 3 + 1] = tmp.g; dotColors[i * 3 + 2] = tmp.b;
   });
-  mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+  geo.setAttribute('aDotColor', new THREE.InstancedBufferAttribute(dotColors, 3));
+  mesh.instanceMatrix.needsUpdate = true;
   S.layers.dots = mesh; globe.add(mesh);
+}
+
+function buildClouds(style) {
+  const tex = buildCloudTexture();
+  const isSat = style === 'texture';
+  const tintMap = { satellite: '#ffffff', 'tech-blue': '#bfeaff', aurora: '#d8d0ff', hologram: '#7dfcff', 'dark-elegant': '#f4dfb4', 'sunset-warm': '#ffd2b2' };
+  const opMap = { satellite: 0.56, 'tech-blue': 0.28, aurora: 0.28, hologram: 0.22, 'dark-elegant': 0.26, 'sunset-warm': 0.28 };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uCloudTex: { value: tex }, uSun: { value: S.sunDir.clone() },
+      uColor: { value: C(tintMap[themeKey] || (isSat ? '#ffffff' : '#cfefff')) },
+      uOpacity: { value: opMap[themeKey] ?? (isSat ? 0.56 : 0.28) },
+      uDayNight: { value: S.dayNight ? 1 : 0 } },
+    vertexShader: CLOUD_VS, fragmentShader: CLOUD_FS, transparent: true, depthWrite: false });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R * 1.018, 72, 48), mat);
+  mesh.renderOrder = 1;
+  S.layers.clouds = mesh; globe.add(mesh);
 }
 
 function lineGeometryFrom(multiLines, r) {
@@ -499,10 +692,69 @@ function drawHighlight(i) {
 
 function buildAtmosphere(style) {
   const color = style === 'texture' ? '#5aaeff' : (THEME.border.glow || THEME.accent[0]);
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R * 1.16, 96, 64), new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: C(color) }, uIntensity: { value: style === 'texture' ? 0.85 : 0.42 } },
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R * 1.15, 96, 64), new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: C(color) }, uIntensity: { value: style === 'texture' ? 0.78 : 0.34 },
+      uSun: { value: S.sunDir.clone() }, uDayNight: { value: S.dayNight ? 1 : 0 } },
     vertexShader: FRESNEL_VS, fragmentShader: ATMO_FS, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   S.layers.atmo = mesh; globe.add(mesh);
+}
+
+/** 3 inclined orbital rings (LEO/MEO) with animated satellites + nadir scan cones. */
+function buildSatellites() {
+  const root = new THREE.Group();
+  S.satellites = []; S.scanCones = [];
+  const specs = [
+    { r: R * 1.18, inc: 58, asc: 20, speed: 0.24, phase: 1.15, color: THEME.accent[0], coneRad: 6.2 },
+    { r: R * 1.23, inc: -42, asc: -34, speed: -0.19, phase: 2.05, color: THEME.accent[1], coneRad: 7.0 },
+    { r: R * 1.28, inc: 25, asc: 12, speed: 0.15, phase: 0.65, color: THEME.accent[2], coneRad: 7.8 },
+  ];
+  const busGeo = new THREE.BoxGeometry(1.6, 1.0, 1.6);
+  const wingGeo = new THREE.BoxGeometry(6.0, 0.09, 1.45);
+  const beaconGeo = new THREE.SphereGeometry(0.65, 10, 10);
+  const coneGeo = new THREE.ConeGeometry(1.0, 1.0, 24, 1, true).translate(0, 0.5, 0);
+
+  specs.forEach((sp, idx) => {
+    const orbitGroup = new THREE.Group();
+    orbitGroup.rotation.order = 'YXZ';
+    orbitGroup.rotation.y = THREE.MathUtils.degToRad(sp.asc);
+    orbitGroup.rotation.x = THREE.MathUtils.degToRad(sp.inc);
+
+    // Orbital ring
+    const pts = [];
+    for (let i = 0; i < 128; i++) {
+      const a = (i / 128) * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(a) * sp.r, 0, -Math.sin(a) * sp.r));
+    }
+    const ringGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const ringMat = new THREE.LineBasicMaterial({ color: sp.color, transparent: true, opacity: 0.30, depthWrite: false, blending: THREE.AdditiveBlending });
+    orbitGroup.add(new THREE.LineLoop(ringGeo, ringMat));
+
+    // Satellite + nadir scan cone pivot (+Y points radially outward, -Y points nadir to Earth center)
+    const pivot = new THREE.Group();
+    const col = C(sp.color);
+    const bus = new THREE.Mesh(busGeo, new THREE.MeshStandardMaterial({ color: '#e6f4ff', emissive: col, emissiveIntensity: 0.45, metalness: 0.65, roughness: 0.25 }));
+    const wing = new THREE.Mesh(wingGeo, new THREE.MeshStandardMaterial({ color: '#1b3d70', emissive: col, emissiveIntensity: 0.28, metalness: 0.4, roughness: 0.35 }));
+    const beacon = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+    beacon.position.y = 0.72;
+    pivot.add(bus, wing, beacon);
+
+    const coneH = sp.r - R;
+    const coneMat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: col }, uTime: { value: 0 }, uPhase: { value: idx * 0.33 } },
+      vertexShader: SCAN_CONE_VS, fragmentShader: SCAN_CONE_FS,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+    const cone = new THREE.Mesh(coneGeo, coneMat);
+    cone.scale.set(sp.coneRad, coneH, sp.coneRad);
+    cone.position.y = -coneH;
+    cone.renderOrder = 3;
+    pivot.add(cone);
+
+    orbitGroup.add(pivot);
+    root.add(orbitGroup);
+    S.satellites.push({ pivot, r: sp.r, speed: sp.speed, phase: sp.phase, dir: new THREE.Vector3() });
+    S.scanCones.push(cone);
+  });
+  S.layers.satellites = root; globe.add(root);
 }
 
 /** Great-circle arc lifted by sin(πt): height grows with angular distance. */
@@ -532,9 +784,18 @@ function buildFlylines() {
   }
   S.layers.flylines = g; globe.add(g);
 }
-function buildCities() {
-  const g = new THREE.Group(), labels = new THREE.Group(), plane = new THREE.PlaneGeometry(1, 1);
-  S.cityObjs = []; S.ripples = [];
+function buildCitiesAndBars() {
+  const g = new THREE.Group(), barsGroup = new THREE.Group(), labels = new THREE.Group();
+  const plane = new THREE.PlaneGeometry(1, 1);
+  const barGeo = new THREE.CylinderGeometry(0.62, 1.02, 1, 6, 1, false).translate(0, 0.5, 0);
+  S.cityObjs = []; S.ripples = []; S.bars = [];
+
+  // Weekly flight traffic per city
+  const traffic = Object.fromEntries(CITIES.map(c => [c.name, 0]));
+  for (const r of S.routes) { traffic[r.from] = (traffic[r.from] || 0) + r.value; traffic[r.to] = (traffic[r.to] || 0) + r.value; }
+  const maxTraffic = Math.max(1, ...Object.values(traffic));
+  const cA = C(THEME.accent[0]), cB = C(THEME.accent[2]), cHl = C(THEME.highlight);
+
   CITIES.forEach((c, i) => {
     const n = ll2v(c.lng, c.lat, 1), color = C(c.hub ? THEME.highlight : THEME.accent[0]);
     const rip = new THREE.Mesh(plane, new THREE.ShaderMaterial({
@@ -543,33 +804,145 @@ function buildCities() {
     const s = c.hub ? 9 : 5.5; rip.scale.set(s, s, 1);
     rip.position.copy(n).multiplyScalar(R + 0.7); rip.lookAt(n.clone().multiplyScalar(R * 2));
     rip.userData.city = c;
+
     const spikeH = c.hub ? 7 : 3.5;
     const spike = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.35, spikeH, 6).translate(0, spikeH / 2, 0), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
-    spike.position.copy(n).multiplyScalar(R); spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    spike.position.copy(n).multiplyScalar(R); spike.quaternion.setFromUnitVectors(UP, n);
     g.add(rip, spike); S.ripples.push(rip);
+
+    // Radial glowing 3D bar column proportional to weekly flight traffic
+    const tf = traffic[c.name] || 0, k = tf / maxTraffic;
+    const barH = 4.0 + k * 19.0;
+    const topCol = c.hub ? cHl.clone().lerp(cB, 0.35) : cA.clone().lerp(cB, k);
+    const botCol = cA.clone().lerp(cB, k * 0.6).multiplyScalar(0.45);
+    const barMat = new THREE.ShaderMaterial({
+      uniforms: { uColorBot: { value: botCol }, uColorTop: { value: topCol }, uTime: { value: 0 }, uPhase: { value: (i * 0.23) % 1 } },
+      vertexShader: BAR_VS, fragmentShader: BAR_FS, transparent: true, depthWrite: true });
+    const bar = new THREE.Mesh(barGeo, barMat);
+    const radScale = c.hub ? 0.94 : 0.68;
+    bar.scale.set(radScale, barH, radScale);
+    bar.position.copy(n).multiplyScalar(R);
+    bar.quaternion.setFromUnitVectors(UP, n);
+    bar.userData.city = c;
+    barsGroup.add(bar); S.bars.push(bar);
+
     const el = document.createElement('div'); el.className = 'city-label' + (c.hub ? ' hub' : ''); el.textContent = c.name;
-    const lb = new CSS2DObject(el); lb.position.copy(n).multiplyScalar(R + spikeH + 1.5); labels.add(lb);
-    S.cityObjs.push({ c, n, rip, el, lb });
+    const lb = new CSS2DObject(el);
+    lb.position.copy(n).multiplyScalar(R + barH + 2.4);
+    labels.add(lb);
+    S.cityObjs.push({ c, n, rip, spike, spikeH, barH, el, lb });
   });
-  S.layers.cities = g; S.layers.labels = labels; globe.add(g, labels);
+  S.layers.cities = g; S.layers.bars = barsGroup; S.layers.labels = labels;
+  globe.add(g, barsGroup, labels);
 }
 
 function buildGlobe() {
   clearGroup(globe); S.highlight = null; S.hoverCountry = -1;
+  S.sunDir.copy(sunDirectionFromHour(S.sunHour));
   let style = GLOBE_STYLE[themeKey] || 'dots';
   if (style === 'texture' && !S.textures) style = 'dots';
   buildBase(style);
   if (style !== 'texture') buildDots(style);
-  buildBorders(style); buildHighlight(); buildAtmosphere(style); buildFlylines(); buildCities();
+  buildBorders(style); buildHighlight(); buildClouds(style); buildAtmosphere(style);
+  buildSatellites(); buildFlylines(); buildCitiesAndBars();
+  updateSunUniforms();
   applyToggles();
 }
 
-/** Sub-solar point from current UTC time → world-space sun direction (for day/night). */
-function sunDirection(date = new Date()) {
-  const doy = (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 0)) / 864e5;
-  const decl = -23.44 * Math.cos(2 * Math.PI * (doy + 10) / 365);
-  const lng = (12 - (date.getUTCHours() + date.getUTCMinutes() / 60)) * 15;
+/** Sun direction from UTC hour (0..24) → world-space unit vector. */
+function sunDirectionFromHour(hour) {
+  const decl = 12;
+  const lng = (12 - hour) * 15;
   return ll2v(lng, decl, 1);
+}
+function formatUTC(hour) {
+  const hNorm = ((hour % 24) + 24) % 24;
+  const hh = Math.floor(hNorm), mm = Math.round((hNorm - hh) * 60) % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} UTC`;
+}
+function updateSunUniforms() {
+  S.sunDir.copy(sunDirectionFromHour(S.sunHour));
+  sun.position.copy(S.sunDir).multiplyScalar(400);
+  const dn = S.dayNight ? 1.0 : 0.0;
+  [S.base, S.layers.dots, S.layers.clouds, S.layers.atmo].forEach(m => {
+    const u = m?.material?.uniforms;
+    if (u?.uSun) u.uSun.value.copy(S.sunDir);
+    if (u?.uDayNight) u.uDayNight.value = dn;
+  });
+  if ($('sunVal')) $('sunVal').textContent = formatUTC(S.sunHour);
+  if ($('sunCtrl')) $('sunCtrl').classList.toggle('dim', !S.dayNight);
+}
+
+/* =============================================================================
+ * RECORDER (inlined from snippets/recorder.js — self-contained single file)
+ * ===========================================================================*/
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = '3dmap', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+  let mediaRecorder = null, chunks = [], startMs = 0, recTimer = null;
+  const stamp = () => {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png'), a = document.createElement('a');
+          a.href = url; a.download = `${filename}-${stamp()}.png`; a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败（可能受跨域图片污染）'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    const stream = canvas.captureStream(fps), mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate });
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(recTimer); recTimer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250); startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    recTimer = setInterval(() => { if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000)); }, 500);
+    return true;
+  }
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') { mediaRecorder.stop(); return true; }
+    return false;
+  }
+  return {
+    capturePNG, startRecording, stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
 }
 
 /* =============================================================================
@@ -581,7 +954,7 @@ function updatePanels() {
   $('kCity').textContent = CITIES.length; $('kRoute').textContent = S.routes.length; $('kFlow').textContent = fmt(total);
   const cA = C(THEME.accent[0]), cB = C(THEME.accent[2]);
   $('routes').innerHTML = [...S.routes].sort((a, b) => b.value - a.value).slice(0, 8).map(r =>
-    `<li><i style="color:#${cA.clone().lerp(cB, r.value / vmax).getHexString(THREE.SRGBColorSpace)}"></i><span>${r.from}<b>⇄</b>${r.to}</span><em>${fmt(r.value)}</em></li>`).join('');
+    `<li><i style="color:#${cA.clone().lerp(cB, r.value / vmax).getHexString(THREE.SRGBColorSpace)}"></i><span>${esc(r.from)}<b>⇄</b>${esc(r.to)}</span><em>${fmt(r.value)}</em></li>`).join('');
   $('rampBar').style.background = `linear-gradient(90deg,${THEME.accent[0]},${THEME.accent[2]})`;
   $('lgHub').style.cssText += `;background:${THEME.highlight};box-shadow:0 0 8px ${THEME.highlight}`;
   $('lgCity').style.background = THEME.accent[0];
@@ -589,10 +962,20 @@ function updatePanels() {
 }
 function applyToggles() {
   const L = S.layers;
+  const barsOn = $('tBars').checked;
   controls.autoRotate = $('tRotate').checked && !userBusy;
   if (L.flylines) L.flylines.visible = $('tLines').checked;
+  if (L.clouds) L.clouds.visible = $('tClouds').checked;
+  if (L.satellites) L.satellites.visible = $('tSatellites').checked;
+  if (L.bars) L.bars.visible = barsOn;
   if (L.labels) L.labels.visible = $('tLabels').checked;
   if (L.borders) L.borders.visible = $('tBorders').checked;
+  for (const o of S.cityObjs) {
+    o.spike.visible = !barsOn;
+    o.lb.position.copy(o.n).multiplyScalar(R + (barsOn ? o.barH + 2.4 : o.spikeH + 1.5));
+  }
+  S.dayNight = $('tDayNight').checked;
+  updateSunUniforms();
 }
 let toastTimer;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 4000); }
@@ -600,7 +983,9 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 /* =============================================================================
  * THEME APPLY (live rebuild)
  * ===========================================================================*/
+let themeReqId = 0;
 async function applyTheme(key) {
+  const req = ++themeReqId;
   THEME = THEMES[key]; themeKey = key;
   applyThemeCSS(THEME);
   if (scene.background?.isTexture) scene.background.dispose();
@@ -609,9 +994,10 @@ async function applyTheme(key) {
   sun.color.set(THEME.lights.directional[0]); sun.intensity = THEME.lights.directional[1];
   stars.material.uniforms.uColor.value.set(key === 'hologram' ? THEME.accent[1] : '#ffffff');
   const bp = THEME.postfx?.bloom; bloomOn = !!bp;
-  if (bp) { bloom.strength = bp.strength * 0.5; bloom.radius = Math.min(0.5, bp.radius); bloom.threshold = Math.max(0.25, bp.threshold); }
+  if (bp) { bloom.strength = bp.strength * 0.36; bloom.radius = Math.min(0.42, bp.radius); bloom.threshold = Math.max(0.36, bp.threshold); }
   document.querySelectorAll('#themeChips button').forEach(b => b.classList.toggle('on', b.dataset.key === key));
   if (GLOBE_STYLE[key] === 'texture' && !S.textures) await loadTextures();
+  if (req !== themeReqId) return;
   if (S.topo) { buildGlobe(); updatePanels(); }
 }
 
@@ -659,18 +1045,19 @@ renderer.domElement.addEventListener('pointerleave', () => { pointer.set(-9, -9)
 function pick() {
   if (!S.base) return;
   raycaster.setFromCamera(pointer, camera);
-  const cityHit = raycaster.intersectObjects(S.ripples, false)[0];
+  const cityTargets = $('tBars').checked ? S.ripples.concat(S.bars) : S.ripples;
+  const cityHit = raycaster.intersectObjects(cityTargets, false)[0];
   const baseHit = raycaster.intersectObject(S.base, false)[0];
   let html = null, ci = -1;
   if (cityHit && (!baseHit || cityHit.distance < baseHit.distance + 2)) {
     const c = cityHit.object.userData.city, rs = S.routes.filter(r => r.from === c.name || r.to === c.name);
-    html = `<h4>${c.name}${c.hub ? ' · 枢纽' : ''}</h4><div class="row">通航航线<b>${rs.length} 条</b></div><div class="row">周航班<b>${fmt(rs.reduce((s, r) => s + r.value, 0))}</b></div>`;
+    html = `<h4>${esc(c.name)}${c.hub ? ' · 枢纽' : ''}</h4><div class="row">通航航线<b>${rs.length} 条</b></div><div class="row">周航班<b>${fmt(rs.reduce((s, r) => s + r.value, 0))}</b></div>`;
   } else if (baseHit) {
     const [lng, lat] = v2ll(baseHit.point.clone().applyMatrix4(globe.matrixWorld.clone().invert()));
     ci = countryAt(lng, lat);
     if (ci >= 0) {
       const f = S.countries.features[ci], nm = f.properties.name;
-      html = `<h4>${ZH[nm] || nm}</h4><div class="row">英文名<b>${nm}</b></div><div class="row">贸易指数<b>${fmt(COUNTRY_VALUE(f.id))}</b></div><div class="row">经纬度<b>${lng.toFixed(1)}, ${lat.toFixed(1)}</b></div>`;
+      html = `<h4>${esc(ZH[nm] || nm)}</h4><div class="row">英文名<b>${esc(nm)}</b></div><div class="row">贸易指数<b>${fmt(COUNTRY_VALUE(f.id))}</b></div><div class="row">经纬度<b>${lng.toFixed(1)}, ${lat.toFixed(1)}</b></div>`;
     }
   }
   if (ci !== S.hoverCountry) { S.hoverCountry = ci; drawHighlight(ci); }
@@ -679,12 +1066,42 @@ function pick() {
   else tooltip.classList.remove('show');
 }
 
-['tRotate', 'tLines', 'tLabels', 'tBorders'].forEach(id => $(id).addEventListener('change', applyToggles));
+$('tDayNight').checked = S.dayNight;
+$('sunSlider').value = String(S.sunHour);
+['tRotate', 'tLines', 'tClouds', 'tSatellites', 'tBars', 'tDayNight', 'tLabels', 'tBorders'].forEach(id => $(id).addEventListener('change', applyToggles));
+$('sunSlider').addEventListener('input', e => { S.sunHour = parseFloat(e.target.value) || 0; updateSunUniforms(); });
 $('retryBtn').addEventListener('click', loadWorld);
 $('themeChips').innerHTML = Object.entries(THEMES).map(([k, t]) =>
-  `<button data-key="${k}"><s style="background:linear-gradient(135deg,${t.accent[0]},${t.accent[1]})"></s>${t.label}</button>`).join('');
+  `<button data-key="${esc(k)}"><s style="background:linear-gradient(135deg,${t.accent[0]},${t.accent[1]})"></s>${esc(t.label)}</button>`).join('');
 $('themeChips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) applyTheme(b.dataset.key); });
 const tick = () => { $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); }; tick(); setInterval(tick, 1000);
+
+function renderNow() {
+  if (bloomOn) composer.render(); else renderer.render(scene, camera);
+}
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'world-globe-3dmap',
+  renderFrame: renderNow,
+  onStateChange(recording, sec) {
+    const btn = $('btnRec');
+    btn.classList.toggle('rec-on', recording);
+    if (recording) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0'), s = String(sec % 60).padStart(2, '0');
+      btn.textContent = `⏹ 停止 ${m}:${s}`;
+    } else {
+      btn.textContent = '⏺ 录屏';
+    }
+  }
+});
+$('btnShot').addEventListener('click', () => {
+  recorder.capturePNG().then(() => toast('已保存高清 PNG 截图')).catch(e => toast('截图失败：' + e.message));
+});
+$('btnRec').addEventListener('click', () => {
+  try {
+    const started = recorder.toggleRecording();
+    toast(started ? '已开始录制 WebM 视频，再次点击停止并下载' : '录制已停止，正在导出视频…');
+  } catch (e) { toast('录屏失败：' + e.message); }
+});
 
 function onResize() {
   const w = innerWidth, h = innerHeight, pr = Math.min(window.devicePixelRatio, 2);
@@ -705,18 +1122,28 @@ const camDir = new THREE.Vector3();
 
 function frame() {
   rafId = requestAnimationFrame(frame);
-  timer.update(); const dt = Math.min(timer.getDelta(), 0.25); elapsed += dt;
+  timer.update(); const dt = Math.max(0, Math.min(timer.getDelta(), 0.25)); elapsed += dt;
   if (elapsed < 2.6) camera.position.lerpVectors(camStart, camEnd, easeOut(elapsed / 2.5));
   stars.material.uniforms.uTime.value = elapsed;
   for (const f of S.flylines) f.material.uniforms.uTime.value = elapsed;
   for (const r of S.ripples) r.material.uniforms.uTime.value = elapsed;
+  for (const b of S.bars) b.material.uniforms.uTime.value = elapsed;
+  for (const sc of S.scanCones) sc.material.uniforms.uTime.value = elapsed;
+  if (S.layers.clouds) S.layers.clouds.rotation.y += dt * 0.022;
+  for (const sat of S.satellites) {
+    const a = sat.phase + elapsed * sat.speed;
+    const cx = Math.cos(a), sz = -Math.sin(a);
+    sat.pivot.position.set(cx * sat.r, 0, sz * sat.r);
+    sat.dir.set(cx, 0, sz);
+    sat.pivot.quaternion.setFromUnitVectors(UP, sat.dir);
+  }
   const bu = S.base?.material.uniforms; if (bu?.uTime) bu.uTime.value = elapsed;
   // hide labels on the far hemisphere
   camDir.copy(camera.position).normalize();
   for (const o of S.cityObjs) { const vis = o.n.dot(camDir) > 0.18; o.el.style.opacity = vis ? 1 : 0; }
   if (pointerDirty || controls.autoRotate) { pointerDirty = false; if (lastEvt) pick(); }
   controls.update();
-  if (bloomOn) composer.render(); else renderer.render(scene, camera);
+  renderNow();
   labelRenderer.render(scene, camera);
 }
 document.addEventListener('visibilitychange', () => {

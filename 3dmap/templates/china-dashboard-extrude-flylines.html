@@ -115,6 +115,7 @@
   .legend .lg-row span{display:flex;align-items:center;gap:6px}
   .legend .lg-row i{display:inline-block;width:18px;height:3px;border-radius:2px;background:var(--accent);box-shadow:0 0 6px var(--accent)}
   .legend .lg-row i.ring{width:10px;height:10px;border-radius:50%;background:none;border:2px solid var(--hl)}
+  .legend .lg-row i.wall{width:10px;height:10px;border-radius:2px;background:linear-gradient(0deg,var(--hl),transparent);border-bottom:2px solid var(--hl);box-shadow:none}
 
   .themes{right:20px;bottom:20px;width:300px}
   #themeChips{display:flex;flex-wrap:wrap;gap:6px}
@@ -124,11 +125,17 @@
   .chip:hover{border-color:var(--hl)}
   .chip.on{background:color-mix(in srgb,var(--hl) 18%,transparent);border-color:var(--hl)}
 
-  .toolbar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:4;display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:999px}
+  .toolbar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:4;display:flex;gap:6px;align-items:center;padding:7px 10px;border-radius:999px;white-space:nowrap}
   .toolbar.panel::before,.toolbar.panel::after{display:none}
-  .tg{font-size:13px;padding:6px 14px;border-radius:999px;border:1px solid color-mix(in srgb,var(--border) 30%,transparent);background:transparent;cursor:pointer;transition:all .2s}
+  .tg{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--border) 30%,transparent);background:transparent;cursor:pointer;transition:all .2s;white-space:nowrap}
+  .tg:hover{border-color:var(--hl)}
   .tg.on{background:var(--accent);color:#001;border-color:var(--accent);box-shadow:0 0 14px color-mix(in srgb,var(--accent) 50%,transparent)}
-  .hint{font-size:12px;color:var(--muted);padding:0 8px;white-space:nowrap}
+  .light-ui .tg.on,.light-ui #rankList li:nth-child(-n+3) .rk{color:#fff}
+  .tg.rec{background:#ef4444;color:#fff;border-color:#ef4444;box-shadow:0 0 14px rgba(239,68,68,.65);animation:recPulse 1.1s ease-in-out infinite}
+  @keyframes recPulse{0%,100%{opacity:1}50%{opacity:.72}}
+  .tb-sep{width:1px;height:18px;background:color-mix(in srgb,var(--border) 35%,transparent);margin:0 2px;flex:none}
+  .hint{font-size:11px;color:var(--muted);padding:0 6px;white-space:nowrap}
+  @media (max-width:1360px){.toolbar .hint{display:none}}
 
   .crumbs{position:fixed;left:340px;top:88px;z-index:4;display:flex;align-items:center;gap:10px;font-size:13px}
   #backBtn{display:none;padding:6px 14px;border-radius:6px;border:1px solid var(--hl);background:color-mix(in srgb,var(--hl) 15%,transparent);cursor:pointer;color:var(--hl)}
@@ -170,6 +177,8 @@
   #mini.show{display:block}
   #mini.panel::before,#mini.panel::after{display:none}
   #toast{position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:12;padding:8px 18px;border-radius:8px;font-size:13px;background:rgba(160,30,50,.85);color:#fff;opacity:0;transition:opacity .3s;pointer-events:none}
+  #toast.ok{background:color-mix(in srgb,var(--panel-bg) 92%,#04173a);border:1px solid var(--hl);color:var(--hl);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .light-ui #toast.ok{background:rgba(255,255,255,.94);color:#1d3fbf}
   #toast.show{opacity:1}
   @media (max-width:1100px){.left,.right{display:none}.crumbs{left:20px}}
 </style>
@@ -209,7 +218,7 @@
   <h3>图例 <small id="legendTitle">年度业务量（万单）</small></h3>
   <div class="grad"></div>
   <div class="sw" id="legendTicks"></div>
-  <div class="lg-row"><span><i></i>飞线流向</span><span><i class="ring"></i>目的地</span><span>高度 ∝ 数值</span></div>
+  <div class="lg-row"><span><i></i>飞线流向</span><span><i class="ring"></i>目的地</span><span><i class="wall"></i>光墙围栏</span></div>
 </div>
 
 <div class="panel toolbar">
@@ -217,7 +226,11 @@
   <button class="tg" id="tgTour">自动巡游</button>
   <button class="tg on" id="tgLabels">标签</button>
   <button class="tg on" id="tgFly">飞线</button>
-  <span class="hint">拖拽旋转 · 滚轮缩放 · 点击区域下钻 · Esc 返回</span>
+  <button class="tg on" id="tgWall">光墙</button>
+  <span class="tb-sep" aria-hidden="true"></span>
+  <button class="tg" id="btnShot" title="导出高清 PNG 截图">📷 截图</button>
+  <button class="tg" id="btnRec" title="录制 WebM 视频">⏺ 录屏</button>
+  <span class="hint">拖拽·缩放·点击下钻·Esc返回</span>
 </div>
 
 <div class="panel themes"><h3>主题 <small>实时切换</small></h3><div id="themeChips"></div></div>
@@ -244,6 +257,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
@@ -444,13 +458,350 @@ const rimLight = new THREE.PointLight('#00ffff', 400, 260, 1.6);
 rimLight.position.set(40, 40, -60);
 scene.add(ambient, dirLight, rimLight);
 
+/* =============================================================================
+ * INLINED EFFECTS & UTILITIES (lightwall / transitions / recorder — Metal-safe)
+ * ===========================================================================*/
+function createLightWall(THREE, points, opts = {}) {
+  const {
+    height = 6,
+    baseY = 0,
+    closed = true,
+    color = '#00ffd5',
+    accent = '#00e5ff',
+    opacity = 0.78,
+    speed = 0.7,
+    additive = true,
+    intensity = 0.82,
+  } = opts;
+
+  const pts = closed ? [...points, points[0]] : [...points];
+  const n = pts.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices = [];
+
+  let totalLen = 0;
+  const dists = [0];
+  for (let i = 1; i < n; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const ax = a.x ?? a[0], az = a.z ?? a[1];
+    const bx = b.x ?? b[0], bz = b.z ?? b[1];
+    totalLen += Math.hypot(bx - ax, bz - az);
+    dists.push(totalLen);
+  }
+  const invLen = totalLen > 1e-5 ? 1 / totalLen : 1;
+
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const x = p.x ?? p[0];
+    const y = (p.y !== undefined && !Array.isArray(p)) ? p.y : baseY;
+    const z = p.z ?? p[1];
+    const u = dists[i] * invLen;
+
+    const vi = i * 2;
+    positions.set([x, y, z], vi * 3);
+    positions.set([x, y + height, z], (vi + 1) * 3);
+    uvs.set([u, 0], vi * 2);
+    uvs.set([u, 1], (vi + 1) * 2);
+
+    if (i < n - 1) {
+      const a = vi, b = vi + 1, c = vi + 2, d = vi + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(color) },
+    uAccent: { value: new THREE.Color(accent) },
+    uOpacity: { value: opacity },
+    uSpeed: { value: speed },
+    uIntensity: { value: intensity },
+    uRepeatU: { value: Math.max(4, Math.round(totalLen / 12)) },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime, uOpacity, uSpeed, uRepeatU, uIntensity;
+      uniform vec3 uColor, uAccent;
+      varying vec2 vUv;
+      void main() {
+        float h = clamp(vUv.y, 0.0, 1.0);
+        float invH = max(1.0 - h, 1e-4);
+        float baseFade = pow(invH, 1.6) * step(1e-4, 1.0 - h);
+
+        float wave = fract(h * 1.5 - uTime * uSpeed);
+        float band = smoothstep(0.0, 0.12, wave) * (1.0 - smoothstep(0.12, 0.38, wave));
+
+        float flow = 0.5 + 0.5 * sin(vUv.x * uRepeatU * 6.2831853 - uTime * uSpeed * 3.0);
+        float streak = flow * flow;
+        float ribs = smoothstep(0.88, 0.99, abs(sin(vUv.x * uRepeatU * 12.5663706))) * 0.35;
+
+        float rim = (1.0 - smoothstep(0.0, 0.10, h)) * 0.85;
+
+        vec3 col = mix(uColor, uAccent, clamp(h * 0.75 + band * 0.35, 0.0, 1.0));
+        col *= (0.78 + band * 0.42 + rim * 0.42 + ribs * 0.3) * uIntensity;
+        float alpha = (baseFade * (0.48 + 0.40 * streak + ribs) + band * 0.34 * invH + rim * 0.78) * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 4;
+
+  return {
+    mesh,
+    uniforms,
+    update(elapsed) { uniforms.uTime.value = elapsed; },
+    setColor(c, ac) {
+      uniforms.uColor.value.set(c);
+      if (ac) uniforms.uAccent.value.set(ac);
+    },
+    setOpacity(v) { uniforms.uOpacity.value = v; },
+    dispose() { geo.dispose(); mat.dispose(); },
+  };
+}
+
+function createDissolvePass(THREE, ShaderPass) {
+  const pass = new ShaderPass({
+    uniforms: {
+      tDiffuse: { value: null },
+      uProgress: { value: 1.0 },
+      uEdgeColor: { value: new THREE.Color('#00ffd5') },
+      uAspect: { value: 1.6 },
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uProgress, uAspect;
+      uniform vec3 uEdgeColor;
+      varying vec2 vUv;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      void main() {
+        vec4 cur = texture2D(tDiffuse, vUv);
+        if (uProgress >= 0.999) { gl_FragColor = cur; return; }
+        vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
+        float d = length(p) * 0.85;
+        float n = noise(vUv * 12.0) * 0.28 + noise(vUv * 28.0) * 0.12;
+        float mask = d + n;
+        float maxFront = length(vec2(uAspect * 0.5, 0.5)) * 0.85 + 0.58;
+        float front = uProgress * maxFront;
+        float revealed = smoothstep(front - 0.16, front - 0.02, mask);
+        float edge = 1.0 - smoothstep(0.0, 0.14, abs(mask - front));
+        vec3 col = mix(cur.rgb, cur.rgb * 0.12, revealed) + uEdgeColor * edge * 1.15;
+        gl_FragColor = vec4(col, cur.a);
+      }
+    `,
+  });
+  pass.enabled = false;
+  let t = 1;
+  let dur = 0.72;
+
+  return {
+    pass,
+    trigger(edgeHex = '#00ffd5', duration = 0.72, aspect = innerWidth / Math.max(1, innerHeight)) {
+      pass.uniforms.uEdgeColor.value.set(edgeHex);
+      pass.uniforms.uAspect.value = aspect;
+      pass.uniforms.uProgress.value = 0;
+      t = 0;
+      dur = Math.max(0.15, duration);
+      pass.enabled = true;
+    },
+    update(dt) {
+      if (!pass.enabled) return;
+      t = Math.min(1, t + dt / dur);
+      pass.uniforms.uProgress.value = 1 - Math.pow(1 - t, 2);
+      if (t >= 1) pass.enabled = false;
+    },
+  };
+}
+
+function explodeRegions(regions, center, { duration = 320, spread = 26, lift = 14 } = {}) {
+  if (!regions || !regions.length) return Promise.resolve();
+  const dirs = regions.map(r => {
+    const dx = (r.centroid?.x ?? 0) - center.x;
+    const dz = (r.centroid?.z ?? 0) - center.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { x: dx / len, z: dz / len, y0: r.group.position.y, sy0: r.group.scale.y };
+  });
+  const t0 = performance.now();
+  return new Promise(resolve => {
+    function step(now) {
+      const k = Math.min(1, Math.max(0, (now - t0) / duration));
+      const e = k * k;
+      for (let i = 0; i < regions.length; i++) {
+        const g = regions[i].group, d = dirs[i];
+        g.position.set(d.x * spread * e, d.y0 + lift * e, d.z * spread * e);
+        g.scale.y = Math.max(0.01, d.sy0 * (1 - 0.65 * e));
+      }
+      if (k < 1) requestAnimationFrame(step);
+      else resolve();
+    }
+    requestAnimationFrame(step);
+  });
+}
+
+function initAssembleOffsets(regions, center, { spread = 20, lift = 10 } = {}) {
+  for (const r of regions) {
+    const dx = (r.centroid?.x ?? 0) - center.x;
+    const dz = (r.centroid?.z ?? 0) - center.z;
+    const len = Math.hypot(dx, dz) || 1;
+    r.assembleFrom = { x: (dx / len) * spread, y: lift, z: (dz / len) * spread };
+    r.group.position.set(r.assembleFrom.x, r.assembleFrom.y, r.assembleFrom.z);
+  }
+}
+
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = '3dmap', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+
+  let mediaRecorder = null;
+  let chunks = [];
+  let startMs = 0;
+  let timer = null;
+
+  const stamp = () => {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = url; a.download = `${filename}-${stamp()}.png`; a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败（可能受跨域图片污染）'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    }
+    const stream = canvas.captureStream(fps);
+    const mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate });
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(timer); timer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250);
+    startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    timer = setInterval(() => {
+      if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000));
+    }, 500);
+    return true;
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    capturePNG,
+    startRecording,
+    stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
+}
+
 const composer = new EffectComposer(renderer);
 composer.setPixelRatio(PR());
 composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1, 0.4, 0.15);
 composer.addPass(bloomPass);
+const dissolve = createDissolvePass(THREE, ShaderPass);
+composer.addPass(dissolve.pass);
 composer.addPass(new OutputPass());
+
+function renderActiveFrame() {
+  if (bloomPass.enabled || dissolve.pass.enabled) composer.render();
+  else renderer.render(scene, camera);
+}
+
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'china-3dmap',
+  renderFrame: renderActiveFrame,
+  onStateChange(recording, sec) {
+    const btn = $('btnRec');
+    btn.classList.toggle('rec', recording);
+    if (recording) {
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      btn.textContent = `⏹ ${mm}:${ss}`;
+    } else {
+      btn.textContent = '⏺ 录屏';
+    }
+  },
+});
 
 // Shared uniforms: every shader references these objects, so one update animates all.
 const U = {
@@ -552,6 +903,8 @@ function buildDecor() {
  * LAYERS — map (regions, borders, labels, fly lines, ripples, pillars)
  * ===========================================================================*/
 let mapRoot = null, regions = [], meshes = [], flylines = [], currentLevel = null, levelStack = [];
+let lightWallOn = true, outerFence = null, focusWallGroup = null, focusWallRegion = null, focusWalls = [], topRegion = null;
+let isExploding = false;
 const raycaster = new THREE.Raycaster();
 
 function makeProjection(level) {
@@ -633,7 +986,7 @@ function buildRegion(f, proj, value, t, rank) {
   const h = CONFIG.baseDepth + t * CONFIG.valueDepth;
   const g = f.geometry;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
-  const shapes = [], segs = [];
+  const shapes = [], segs = [], rawOuter = [];
   for (const poly of polys) {
     const rings = poly.map(r => ringToPts(r, proj));
     if (!rings[0] || rings[0].length < 3) continue;
@@ -641,8 +994,17 @@ function buildRegion(f, proj, value, t, rank) {
     for (let i = 1; i < rings.length; i++) if (rings[i].length >= 3) shape.holes.push(new THREE.Path(rings[i].map(([x, y]) => new THREE.Vector2(x, -y))));
     shapes.push(shape);
     rings.forEach(r => pushRing(segs, r, h + 0.03));
+    let perim = 0;
+    for (let i = 0; i < rings[0].length; i++) {
+      const a = rings[0][i], b = rings[0][(i + 1) % rings[0].length];
+      perim += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    rawOuter.push({ pts: rings[0], perim });
   }
   if (!shapes.length) return null;
+  rawOuter.sort((a, b) => b.perim - a.perim);
+  const maxPerim = rawOuter[0]?.perim || 0;
+  const outerRings = rawOuter.filter((r, i) => i === 0 || (r.perim >= maxPerim * 0.22 && r.perim >= 2.0)).slice(0, 3);
 
   const geo = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 1 });
   geo.rotateX(-Math.PI / 2); // shape(x,-y) extruded along +Z → x right, y up, z = projected y (south)
@@ -672,9 +1034,93 @@ function buildRegion(f, proj, value, t, rank) {
   const label = new CSS2DObject(el); label.position.copy(centroid).setY(h + 0.4); group.add(label);
 
   const region = { feature: f, name: p.name, short: shortName(p.name), value, t, rank, h, group, mesh, topMat, sideMat, borderMat, label, el,
-    centroid, color, baseEmissive, k: 0, appear: 0, drillable: (p.childrenNum ?? 0) > 0 && p.level !== 'district' };
+    centroid, color, baseEmissive, outerRings, assembleFrom: null, k: 0, appear: 0, drillable: (p.childrenNum ?? 0) > 0 && p.level !== 'district' };
   mesh.userData.region = region;
   return region;
+}
+
+function clearFocusLightWall() {
+  for (const w of focusWalls) w.dispose();
+  focusWalls = [];
+  if (focusWallGroup) {
+    focusWallGroup.removeFromParent();
+    focusWallGroup = null;
+  }
+  focusWallRegion = null;
+}
+
+function setFocusLightWall(region) {
+  if (region === focusWallRegion) return;
+  clearFocusLightWall();
+  if (!region || !region.outerRings?.length) return;
+  focusWallRegion = region;
+  focusWallGroup = new THREE.Group();
+  focusWallGroup.name = 'focusLightWall';
+  focusWallGroup.visible = lightWallOn && !isExploding;
+  const light = isLight();
+  const strongBloom = bloomPass.enabled && bloomPass.strength > 1.15;
+  const c1 = light ? THEME.highlight : (themeKey === 'cyberpunk' ? THEME.accent[1] : (THEME.accent[2] || THEME.highlight));
+  const c2 = light ? (THEME.accent[1] || THEME.accent[0]) : THEME.highlight;
+  for (const ring of region.outerRings) {
+    const w = createLightWall(THREE, ring.pts, {
+      height: 5.4,
+      baseY: region.h + 0.04,
+      closed: true,
+      color: c1,
+      accent: c2,
+      opacity: light ? 0.58 : 0.64,
+      speed: 0.65,
+      additive: false,
+      intensity: light ? 0.95 : (strongBloom ? 0.58 : 0.70),
+    });
+    w.update(elapsed);
+    focusWallGroup.add(w.mesh);
+    focusWalls.push(w);
+  }
+  region.group.add(focusWallGroup);
+}
+
+function clearOuterFence() {
+  if (outerFence) {
+    outerFence.mesh.removeFromParent();
+    outerFence.dispose();
+    outerFence = null;
+  }
+}
+
+function buildOuterFence(box, isChina) {
+  clearOuterFence();
+  const center = box.getCenter(new THREE.Vector3());
+  const sz = box.getSize(new THREE.Vector3());
+  const radius = isChina ? 72.5 : Math.max(sz.x, sz.z) * 0.58;
+  const segs = 128;
+  const pts = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pts.push([center.x + Math.cos(a) * radius, center.z + Math.sin(a) * radius]);
+  }
+  const light = isLight();
+  const strongBloom = bloomPass.enabled && bloomPass.strength > 1.15;
+  outerFence = createLightWall(THREE, pts, {
+    height: isChina ? 7.8 : Math.max(5.5, radius * 0.11),
+    baseY: -0.48,
+    closed: true,
+    color: THEME.border.glow || THEME.border.color,
+    accent: THEME.highlight,
+    opacity: light ? 0.34 : 0.42,
+    speed: 0.36,
+    additive: false,
+    intensity: light ? 0.92 : (strongBloom ? 0.64 : 0.78),
+  });
+  outerFence.mesh.name = 'outerFence';
+  outerFence.mesh.visible = lightWallOn && !isExploding;
+  outerFence.update(elapsed);
+  mapRoot.add(outerFence.mesh);
+  const ringScale = radius / 72.5;
+  rings.forEach(r => {
+    r.position.set(center.x, -0.5, center.z);
+    r.scale.setScalar(ringScale);
+  });
 }
 
 function buildLinesOnly(f, proj, color, y = 0.05) {
@@ -754,10 +1200,12 @@ function buildFlylines(parent, hub, dests) {
   return group;
 }
 
-function buildMap(level, { animate = true } = {}) {
+function buildMap(level, { animate = true, assemble = false } = {}) {
+  clearFocusLightWall();
+  clearOuterFence();
   if (mapRoot) disposeObject(mapRoot);
   mapRoot = new THREE.Group(); mapRoot.name = 'map'; scene.add(mapRoot);
-  regions = []; meshes = []; flylines = [];
+  regions = []; meshes = []; flylines = []; topRegion = null;
   const proj = makeProjection(level);
   level.proj = proj;
 
@@ -771,17 +1219,19 @@ function buildMap(level, { animate = true } = {}) {
     const reg = buildRegion(f, proj, values[i], t, rankOf.get(i));
     if (reg) { regions.push(reg); meshes.push(reg.mesh); mapRoot.add(reg.group); }
   });
+  topRegion = regions.find(r => r.rank === 1) || regions[0] || null;
   // South China Sea dashed box etc. → lines only, never extruded or joined with values.
   level.fc.features.filter(isJD).forEach(f => { const l = buildLinesOnly(f, proj, THEME.border.color); if (l) mapRoot.add(l); });
   level.stats = { vmin, vmax, total: values.reduce((a, b) => a + b, 0), count: regions.length };
 
-  // Map extent → scan radius + home view
+  // Map extent → scan radius + outer electronic-fence halo + home view
   mapRoot.updateMatrixWorld(true);
   const box = new THREE.Box3(); meshes.forEach(m => box.expandByObject(m));
   level.box = box;
   const size = box.getSize(new THREE.Vector3());
   U.scanR.value = Math.max(size.x, size.z) * 0.9;
-  rings.forEach(r => r.position.set(box.getCenter(new THREE.Vector3()).x, -0.5, box.getCenter(new THREE.Vector3()).z));
+  buildOuterFence(box, level.isChina);
+  if (topRegion) setFocusLightWall(topRegion);
 
   // Fly lines: hub → destinations (national: CONFIG; province: capital → child centers)
   let hub, dests;
@@ -815,8 +1265,12 @@ function buildMap(level, { animate = true } = {}) {
   const hubEl = document.createElement('div'); hubEl.className = 'hublabel'; hubEl.textContent = '◆ ' + hub.name;
   const hubLabel = new CSS2DObject(hubEl); hubLabel.position.copy(hub.pos).setY(hub.pos.y + 10.5); mapRoot.add(hubLabel);
 
-  // rise-in animation
-  regions.forEach((r, i) => { r.appear = animate ? -i * 0.025 : 1; r.group.scale.y = animate ? 0.001 : 1; });
+  // rise-in + optional inward assemble animation
+  const stagger = assemble ? 0.018 : 0.025;
+  regions.forEach((r, i) => { r.appear = animate ? -i * stagger : 1; r.group.scale.y = animate ? 0.001 : 1; r.assembleFrom = null; });
+  if (animate && assemble && regions.length) {
+    initAssembleOffsets(regions, box.getCenter(new THREE.Vector3()), { spread: Math.max(size.x, size.z) * 0.22, lift: 10 });
+  }
   U.flyAlpha.value = animate ? 0 : 1;
   setLabelsVisible($('tgLabels').classList.contains('on'));
 }
@@ -835,9 +1289,15 @@ function disposeObject(root) {
  * UI PANELS
  * ===========================================================================*/
 function countUp(el, to, suffix = '') {
+  if (el._raf) cancelAnimationFrame(el._raf);
   const from = 0, t0 = performance.now(), dur = 1200;
-  const step = (now) => { const k = Math.min((now - t0) / dur, 1), e = 1 - Math.pow(1 - k, 3); el.innerHTML = fmt(from + (to - from) * e) + suffix; if (k < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
+  const step = (now) => {
+    const k = Math.max(0, Math.min((now - t0) / dur, 1)), e = 1 - Math.pow(1 - k, 3);
+    el.innerHTML = fmt(from + (to - from) * e) + suffix;
+    if (k < 1) el._raf = requestAnimationFrame(step);
+    else el._raf = 0;
+  };
+  el._raf = requestAnimationFrame(step);
 }
 function updatePanels(level) {
   const s = level.stats, sorted = [...regions].sort((a, b) => b.value - a.value);
@@ -882,7 +1342,7 @@ function buildThemeChips() {
     `<button class="chip ${k === themeKey ? 'on' : ''}" data-k="${k}"><i style="background:linear-gradient(135deg,${t.border.color},${t.ramp[1]})"></i>${t.label}</button>`).join('');
 }
 
-function applyTheme(key, { rebuild = true } = {}) {
+function applyTheme(key, { rebuild = true, transition = rebuild } = {}) {
   themeKey = key; THEME = THEMES[key]; try { localStorage.setItem('3dmap-theme', key); } catch (_) {}
   applyCSSTheme(); buildThemeChips();
   ambient.color.set(THEME.lights.ambient[0]); ambient.intensity = THEME.lights.ambient[1] * 0.9;
@@ -894,7 +1354,14 @@ function applyTheme(key, { rebuild = true } = {}) {
   if (b) { bloomPass.strength = b.strength * 0.9; bloomPass.radius = b.radius; bloomPass.threshold = Math.max(b.threshold, 0.62); }
   U.scanColor.value.set(THEME.highlight).multiplyScalar(isLight() ? 0.5 : 1);
   buildDecor();
-  if (rebuild && currentLevel) { buildMap(currentLevel, { animate: false }); updatePanels(currentLevel); }
+  if (rebuild && currentLevel) {
+    hovered = null; tourFocus = null; hideTooltip();
+    buildMap(currentLevel, { animate: false });
+    updatePanels(currentLevel);
+    if (transition && CONFIG.introAnimation) {
+      dissolve.trigger(THEME.highlight, 0.72, innerWidth / Math.max(1, innerHeight));
+    }
+  }
 }
 
 /* =============================================================================
@@ -967,10 +1434,25 @@ function focusRegion(r) {
 }
 
 // ---- drill-down ----
-async function enterLevel(level, { animate = true } = {}) {
+async function runExplodeTransition() {
+  if (!CONFIG.introAnimation || !regions.length || !currentLevel?.box) return;
+  isExploding = true;
+  hovered = null;
+  tourFocus = null;
+  hideTooltip();
+  const center = currentLevel.box.getCenter(new THREE.Vector3());
+  const sz = currentLevel.box.getSize(new THREE.Vector3());
+  const spread = Math.max(sz.x, sz.z) * 0.28;
+  try {
+    await explodeRegions(regions, center, { duration: 320, spread, lift: 14 });
+  } finally {
+    isExploding = false;
+  }
+}
+async function enterLevel(level, { animate = true, assemble = false } = {}) {
   currentLevel = level; tourFocus = null; hovered = null; hideTooltip(); tourIdx = 0; tourClock = 0;
   animate = animate && CONFIG.introAnimation;
-  buildMap(level, { animate }); updatePanels(level);
+  buildMap(level, { animate, assemble }); updatePanels(level);
   const v = homeView(level);
   if (animate) { camera.position.copy(v.pos.clone().multiplyScalar(1.35)); flyTo(v.pos, v.target, 2.0); }
   else { camera.position.copy(v.pos); controls.target.copy(v.target); }
@@ -981,14 +1463,23 @@ async function drillDown(r) {
   const mini = $('mini'); mini.textContent = `正在加载 ${p.name} 下级区域…`; mini.classList.add('show');
   try {
     const fc = await fetchJSON(`${CONFIG.geoBase}${p.adcode}_full.json`);
+    await runExplodeTransition();
     const level = { fc, adcode: p.adcode, name: p.name, isChina: false, parent: r.feature };
-    levelStack.push(level); await enterLevel(level);
+    levelStack.push(level); await enterLevel(level, { animate: true, assemble: true });
   } catch (e) { toast(`${p.name} 数据加载失败：${e.message}`); }
-  finally { busy = false; mini.classList.remove('show'); }
+  finally { isExploding = false; busy = false; mini.classList.remove('show'); }
 }
-function drillUp() {
+async function drillUp() {
   if (levelStack.length < 2 || busy) return;
-  levelStack.pop(); enterLevel(levelStack[levelStack.length - 1]);
+  busy = true;
+  try {
+    await runExplodeTransition();
+    levelStack.pop();
+    await enterLevel(levelStack[levelStack.length - 1], { animate: true, assemble: true });
+  } finally {
+    isExploding = false;
+    busy = false;
+  }
 }
 $('backBtn').onclick = drillUp;
 addEventListener('keydown', (e) => { if (e.key === 'Escape') drillUp(); });
@@ -1005,12 +1496,28 @@ $('tgRotate').onclick = (e) => { controls.autoRotate = e.currentTarget.classList
 $('tgTour').onclick = () => setTour(!tourOn);
 $('tgLabels').onclick = (e) => setLabelsVisible(e.currentTarget.classList.toggle('on'));
 $('tgFly').onclick = (e) => { const on = e.currentTarget.classList.toggle('on'); const g = mapRoot?.getObjectByName('flylines'); if (g) g.visible = on; };
-$('themeChips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b && b.dataset.k !== themeKey) applyTheme(b.dataset.k); });
+$('tgWall').onclick = (e) => {
+  lightWallOn = e.currentTarget.classList.toggle('on');
+  if (outerFence) outerFence.mesh.visible = lightWallOn && !isExploding;
+  if (focusWallGroup) focusWallGroup.visible = lightWallOn && !isExploding;
+};
+$('btnShot').onclick = () => {
+  recorder.capturePNG().then(() => toast('已导出 PNG 截图', true)).catch(e => toast('截图失败：' + e.message));
+};
+$('btnRec').onclick = () => {
+  try {
+    const started = recorder.toggleRecording();
+    toast(started ? '开始录屏，再次点击停止并导出视频' : '录屏已保存', true);
+  } catch (e) {
+    toast(e.message || '录屏失败');
+  }
+};
+$('themeChips').addEventListener('click', (e) => { if (busy) return; const b = e.target.closest('.chip'); if (b && b.dataset.k !== themeKey) applyTheme(b.dataset.k, { rebuild: true, transition: true }); });
 
 // ---- loading / error / file fallback ----
 function showError(msg) { $('loading').classList.add('hide'); $('errMsg').textContent = msg; $('error').classList.add('show'); }
 let toastTimer;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200); }
+function toast(msg, ok = false) { const t = $('toast'); t.textContent = msg; t.classList.toggle('ok', ok); t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200); }
 async function loadRoot() {
   $('error').classList.remove('show'); $('loading').classList.remove('hide');
   const url = `${CONFIG.geoBase}${CONFIG.rootAdcode}_full.json`; $('loadingUrl').textContent = url;
@@ -1064,17 +1571,55 @@ function loop(now) {
 
   hlColor.set(THEME.highlight);
   let allUp = true;
-  for (const r of regions) {
-    if (r.appear < 1) { r.appear = Math.min(r.appear + dt * 1.4, 1); const k = Math.max(r.appear, 0); r.group.scale.y = Math.max(0.001, 1 - Math.pow(1 - k, 3)); allUp = false; }
-    const target = (r === hovered || r === tourFocus) ? 1 : 0;
-    r.k += (target - r.k) * Math.min(1, dt * 10);
-    r.group.position.y = r.k * 1.2;
-    r.topMat.emissive.copy(r.baseEmissive).lerp(hlColor, r.k * 0.55);
-    r.borderMat.color.set(THEME.border.color).lerp(hlColor, r.k);
-    r.sideMat.uniforms.uTop.value.set(THEME.border.glow || THEME.border.color).lerp(hlColor, r.k);
-    const on = target === 1; if (r.el.classList.contains('on') !== on) r.el.classList.toggle('on', on);
+  if (isExploding) {
+    U.flyAlpha.value = Math.max(0, U.flyAlpha.value - dt * 5.0);
+  } else {
+    for (const r of regions) {
+      if (r.appear < 1) {
+        r.appear = Math.min(r.appear + dt * 1.4, 1);
+        const k = Math.max(r.appear, 0);
+        r.group.scale.y = Math.max(0.001, 1 - Math.pow(1 - k, 3));
+        allUp = false;
+      }
+      const target = (r === hovered || r === tourFocus) ? 1 : 0;
+      r.k += (target - r.k) * Math.min(1, dt * 10);
+      if (r.assembleFrom) {
+        const k = Math.max(0, r.appear);
+        const rem = Math.pow(1 - k, 3);
+        r.group.position.set(r.assembleFrom.x * rem, r.assembleFrom.y * rem + r.k * 1.2, r.assembleFrom.z * rem);
+        if (r.appear >= 1) {
+          r.group.position.set(0, r.k * 1.2, 0);
+          r.assembleFrom = null;
+        }
+      } else {
+        r.group.position.set(0, r.k * 1.2, 0);
+      }
+      r.topMat.emissive.copy(r.baseEmissive).lerp(hlColor, r.k * 0.55);
+      r.borderMat.color.set(THEME.border.color).lerp(hlColor, r.k);
+      r.sideMat.uniforms.uTop.value.set(THEME.border.glow || THEME.border.color).lerp(hlColor, r.k);
+      const on = target === 1; if (r.el.classList.contains('on') !== on) r.el.classList.toggle('on', on);
+    }
+    if (allUp && U.flyAlpha.value < 1) U.flyAlpha.value = Math.min(1, U.flyAlpha.value + dt * 1.5);
   }
-  if (allUp && U.flyAlpha.value < 1) U.flyAlpha.value = Math.min(1, U.flyAlpha.value + dt * 1.5);
+
+  // Light walls (TOP-1 default, dynamically follows hovered/focused region)
+  if (!isExploding && regions.length) {
+    const activeHov = hovered && regions.includes(hovered) ? hovered : null;
+    const activeTour = tourFocus && regions.includes(tourFocus) ? tourFocus : null;
+    const targetWallRegion = activeHov || activeTour || topRegion;
+    if (targetWallRegion && targetWallRegion !== focusWallRegion) setFocusLightWall(targetWallRegion);
+  }
+  const wallAlpha = U.flyAlpha.value;
+  if (outerFence) {
+    outerFence.mesh.visible = lightWallOn && wallAlpha > 0.005;
+    outerFence.update(elapsed);
+    outerFence.setOpacity((isLight() ? 0.34 : 0.42) * wallAlpha);
+  }
+  if (focusWallGroup) focusWallGroup.visible = lightWallOn && wallAlpha > 0.005;
+  for (const w of focusWalls) {
+    w.update(elapsed);
+    w.setOpacity((isLight() ? 0.58 : 0.64) * wallAlpha);
+  }
 
   for (const f of flylines) {
     const t = (elapsed * f.mat.uniforms.uSpeed.value + f.mat.uniforms.uOffset.value) % 1;
@@ -1089,8 +1634,8 @@ function loop(now) {
   rings.forEach((r, i) => { r.rotation.z += dt * (i % 2 ? -0.08 : 0.05); });
   const stars = decor?.getObjectByName('stars'); if (stars) stars.rotation.y += dt * 0.004;
 
-  if (needsPick) pick();
-  if (tourOn && regions.length) {
+  if (needsPick && !isExploding) pick();
+  if (tourOn && regions.length && !isExploding) {
     tourClock += dt;
     if (tourClock >= CONFIG.tourInterval) {
       tourClock = 0;
@@ -1098,12 +1643,13 @@ function loop(now) {
       focusRegion(top[tourIdx++ % top.length]);
     }
   }
-  if (tourFocus && !hovered) {
+  if (tourFocus && !hovered && !isExploding) {
     tmpV.copy(tourFocus.centroid).setY(tourFocus.h * tourFocus.group.scale.y + tourFocus.group.position.y).project(camera);
     showTooltip(tourFocus, (tmpV.x + 1) / 2 * innerWidth, (1 - tmpV.y) / 2 * innerHeight, true);
   }
 
-  bloomPass.enabled ? composer.render() : renderer.render(scene, camera);
+  dissolve.update(dt);
+  renderActiveFrame();
   labelRenderer.render(scene, camera);
 }
 
@@ -1116,6 +1662,7 @@ addEventListener('resize', () => {
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setPixelRatio(PR()); renderer.setSize(w, h);
   composer.setPixelRatio(PR()); composer.setSize(w, h);
+  dissolve.pass.uniforms.uAspect.value = w / Math.max(1, h);
   labelRenderer.setSize(w, h);
 });
 setInterval(() => { $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); }, 1000);

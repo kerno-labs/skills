@@ -367,3 +367,44 @@ The `.52` constant ≈ `sqrt(1 - (R/Rshell)^2)` — recompute if you change the 
 - Dispose on rebuild: geometry, material(s), textures (including `CanvasTexture`s in uniforms) — and **remove CSS2D label elements manually**: `CSS2DObject` only removes its DOM node when it is itself removed from its parent, not when an ancestor group is removed.
 - Additive transparent layers: set `depthWrite: false` and an explicit `renderOrder` to avoid sorting flicker.
 - Headless/CI screenshots: Chrome `--use-angle=swiftshader --enable-unsafe-swiftshader --virtual-time-budget=15000` renders WebGL without a GPU (slow but deterministic with seeded data).
+
+
+## Light wall
+
+Rising glowing perimeter curtain (电子围栏 / 光墙) along any closed or open 2D/3D point ring. Full Metal-safe implementation lives in `snippets/lightwall.js` (`createLightWall`) and is demonstrated in `templates/china-dashboard-extrude-flylines.html` and `templates/threejs-city-twin.html`.
+
+- Extrude a ribbon strip with `uv.x` = normalized cumulative perimeter distance and `uv.y` = `0..1` height.
+- Vertical falloff must use `pow(max(1.0 - h, 1e-4), 1.85) * step(1e-4, 1.0 - h)` (never raw `pow(1.0 - h, ...)` under bloom on Apple Metal).
+- Combine a bright base edge (`smoothstep(0.12, 0.0, h)`), rising wave band (`fract(h * 1.6 - uTime * uSpeed)`), and perimeter streaks (`sin(vUv.x * uRepeatU * 6.283 - uTime * 3.0)`).
+- On light themes, switch from `AdditiveBlending` to `NormalBlending` and lower `uOpacity` so the wall stays legible on bright backgrounds.
+
+## City effects
+
+Digital-twin urban shader & layer suite from `snippets/city-effects.js` (used in `templates/threejs-city-twin.html`):
+
+- **Building night windows & scan waves** (`patchBuildingShader`): injects `vCityW` (world position, honoring `#ifdef USE_INSTANCING`) and `vCityN` into `MeshStandardMaterial.onBeforeCompile`. Side walls (`1 - smoothstep(0.55, 0.85, abs(vCityN.y))`) get hashed grid windows; add upward vertical scan `exp(-dy*dy)` and radial CBD pulse `exp(-dr*dr)` directly into `totalEmissiveRadiance`.
+- **Building growth**: scale each building's `Y` from `0.001 → 1` with staggered radial delay (`delay = distFromCenter * 0.014`) and cubic ease-out, updating `InstancedMesh.instanceMatrix` only while `progress < 1`.
+- **Road light flow** (`createRoadFlow`): merge all road polylines into one ribbon `BufferGeometry` with per-vertex cumulative distance (`uv.x`) and lane phase (`aPhase`) so hundreds of vehicles render in 1 draw call.
+- **Radar sweep sector** (`createRadarSector`): ground-plane `ShaderMaterial` using `atan(p.y, p.x)` with Metal-safe `pow(max(s, 1e-4), 5.0) * step(1e-4, s)` trail and concentric range rings.
+
+## Wind field
+
+GPU/trail atmospheric & ocean-current visualization from `snippets/windfield.js` (used in `templates/wind-flow-map.html`):
+
+- `createWindTrails` maintains a ring buffer of `(lng, lat, speed)` history per particle, advects via any `sample(lng, lat, t) => [u, v]` (analytical circulation + cyclones or bilinear `createGridSampler` over NOAA/GFS grids), and projects each trail segment onto either a 3D sphere or a flat Mercator map (`DynamicDrawUsage` `LineSegments`).
+- Handle antimeridian wrap (`±180°`) by resetting all trail points on wrap so no line stretches across the globe.
+- Color by speed ramp (`m/s` → Beaufort scale) multiplied by `(1 - k/N)^1.5 * lifeFade`.
+
+## Transitions
+
+Smooth view & theme transitions from `snippets/transitions.js` (used in `templates/china-dashboard-extrude-flylines.html`):
+
+- **Drill-down explode / assemble**: call `explodeRegions(regions, center)` to scatter current region groups radially outward before swapping levels, then `initAssembleOffsets(newRegions, center)` so new regions converge inward while rising.
+- **Theme-switch dissolve**: `createDissolvePass(THREE, ShaderPass)` runs a value-noise radial wipe with glowing theme-highlight front (`uProgress` 0→1 over ~0.7s). Keep `pass.enabled = false` once `uProgress >= 1` so normal frames incur zero overhead (and fall back to `renderer.render()` when neither bloom nor dissolve is active).
+
+## Export
+
+Client-side PNG screenshot & WebM video recording from `snippets/recorder.js` (`createMapRecorder`, integrated in 5 templates):
+
+- **PNG**: pass `renderFrame: () => (useComposer ? composer.render() : renderer.render(scene, camera))` so `capturePNG()` renders synchronously right before `canvas.toBlob('image/png')` — works without `preserveDrawingBuffer: true`!
+- **Video**: `canvas.captureStream(30)` + `MediaRecorder` picking the first supported MIME (`video/webm;codecs=vp9` → `vp8` → `video/webm` → `video/mp4`). Stop all stream tracks in `onstop` and revoke temporary blob URLs after download.

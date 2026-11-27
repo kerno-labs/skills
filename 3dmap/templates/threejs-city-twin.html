@@ -1,0 +1,2656 @@
+<!doctype html>
+<!--
+================================================================================
+ threejs-city-twin.html — 智慧城市 · 数字孪生街区 (Procedural 3D CBD Digital Twin)
+================================================================================
+ PURPOSE
+   Self-contained Three.js r187 procedural CBD digital twin showcase with zero
+   external data dependencies (deterministic seeded RNG):
+   • ~320 procedural multi-tier InstancedMesh towers + 5 bespoke hero landmarks
+   • Winding river channel with animated wave shader, illuminated embankments &
+     2 cable-stayed bridges
+   • Staggered elastic building growth choreography on load + replay button
+   • Metal-safe building facade shader: procedural night windows + vertical scan
+     wave + radial CBD pulse (independently toggleable)
+   • Bi-directional animated road light trails along avenues, bridges & riverfront
+   • Rising glowing electronic fence / perimeter light wall enclosing CBD core
+   • Rotating Command Center Plaza radar sweep sector with concentric range rings
+   • Dynamic weather system: 晴 / 雨 / 雪 / 雷暴 + intensity slider + lightning & fog
+   • 4 live-switchable themes (tech-blue, cyberpunk, dark-elegant, minimal-light)
+   • Hover tooltip + click camera focus on 5 hero landmarks, KPI HUD, PNG capture
+     and WebM MediaRecorder screen recording export.
+
+ URL PARAMETERS
+   ?theme=tech-blue|cyberpunk|dark-elegant|minimal-light
+   ?weather=clear|rain|snow|storm
+   ?shot   (skip intro growth animation, land immediately in full showcase state)
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>智慧城市 · 数字孪生街区</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+<style>
+  :root{
+    --text:#cfefff; --accent:#00e5ff; --border:#3fd0ff; --hl:#00ffd5;
+    --panel-bg:rgba(4,23,58,.54); --panel-line:rgba(63,208,255,.35);
+    --ramp:linear-gradient(90deg,#0b3c6f,#a6f0ff);
+    --font:'PingFang SC','Microsoft YaHei',sans-serif; --muted:rgba(207,239,255,.64);
+    --btn-on-text:#00101d;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:#020b1a;color:var(--text);font-family:var(--font);user-select:none}
+  #stage{position:fixed;inset:0}
+  #stage canvas{display:block;width:100%;height:100%}
+  #labels{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+  #stormFlash{position:fixed;inset:0;pointer-events:none;z-index:3;background:radial-gradient(circle at 50% 20%,rgba(215,238,255,.95),rgba(130,190,255,.25) 60%,transparent);opacity:0;transition:opacity 40ms linear}
+  button{font-family:inherit;color:inherit}
+
+  /* ---------- top bar ---------- */
+  .topbar{position:fixed;top:0;left:0;right:0;height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;pointer-events:none;z-index:5;
+    background:linear-gradient(180deg,var(--panel-bg),transparent)}
+  .topbar::after{content:"";position:absolute;left:24px;right:24px;bottom:6px;height:1px;background:linear-gradient(90deg,transparent,var(--border),transparent);opacity:.55}
+  .tb-title{position:absolute;left:50%;transform:translateX(-50%);text-align:center;top:9px}
+  .tb-title h1{font-size:25px;letter-spacing:5px;font-weight:700;
+    background:linear-gradient(180deg,#fff,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 0 10px color-mix(in srgb,var(--accent) 55%,transparent))}
+  .light-ui .tb-title h1{background:linear-gradient(180deg,#0f172a,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;filter:none}
+  .tb-sub{font-size:10px;letter-spacing:3.5px;color:var(--muted);margin-top:2px;font-weight:500}
+  .tb-side{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+  .badge{padding:3px 10px;border:1px solid var(--hl);color:var(--hl);border-radius:999px;font-size:11px;letter-spacing:1px;background:color-mix(in srgb,var(--hl) 12%,transparent)}
+  .pill-status{padding:3px 10px;border:1px solid var(--panel-line);border-radius:999px;font-size:11px;color:var(--text);background:color-mix(in srgb,var(--border) 10%,transparent)}
+  #clock{font-variant-numeric:tabular-nums;color:var(--text);font-weight:500;letter-spacing:.5px}
+
+  /* ---------- glass panels ---------- */
+  .panel{position:fixed;z-index:4;background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:10px;
+    backdrop-filter:blur(12px) saturate(140%);-webkit-backdrop-filter:blur(12px) saturate(140%);
+    box-shadow:0 8px 30px rgba(0,0,0,.28), inset 0 0 22px color-mix(in srgb,var(--border) 10%,transparent);padding:13px 14px}
+  .light-ui .panel{box-shadow:0 8px 28px rgba(15,23,42,.1), inset 0 1px 0 rgba(255,255,255,.75)}
+  .panel::before,.panel::after{content:"";position:absolute;width:12px;height:12px;border:2px solid var(--accent);pointer-events:none}
+  .panel::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-top-left-radius:10px}
+  .panel::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-bottom-right-radius:10px}
+  .panel h3{font-size:13px;letter-spacing:1.8px;margin-bottom:9px;padding-left:8px;border-left:3px solid var(--accent);display:flex;justify-content:space-between;align-items:center}
+  .panel h3 small{font-size:10px;color:var(--muted);letter-spacing:0;font-weight:400}
+  .section-gap{margin-top:12px}
+
+  .left{left:18px;top:82px;width:272px;max-height:calc(100vh - 165px);overflow-y:auto}
+  .right{right:18px;top:82px;width:274px;max-height:calc(100vh - 165px);overflow-y:auto}
+  .left::-webkit-scrollbar,.right::-webkit-scrollbar{width:4px}
+  .left::-webkit-scrollbar-thumb,.right::-webkit-scrollbar-thumb{background:var(--panel-line);border-radius:2px}
+
+  /* ---------- KPIs ---------- */
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .kpi{padding:8px 9px;border-radius:7px;background:color-mix(in srgb,var(--border) 8%,transparent);border:1px solid color-mix(in srgb,var(--border) 22%,transparent)}
+  .kpi .k{font-size:11px;color:var(--muted)}
+  .kpi .v{font-size:18px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--accent);text-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+  .light-ui .kpi .v{text-shadow:none}
+  .kpi .v small{font-size:10px;color:var(--muted);font-weight:400;margin-left:2px}
+
+  /* ---------- Landmark List ---------- */
+  #landmarkList{list-style:none;display:flex;flex-direction:column;gap:5px}
+  #landmarkList li{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;cursor:pointer;font-size:12px;
+    border:1px solid color-mix(in srgb,var(--border) 16%,transparent);background:color-mix(in srgb,var(--border) 5%,transparent);transition:all .18s}
+  #landmarkList li:hover,#landmarkList li.on{border-color:var(--hl);background:color-mix(in srgb,var(--hl) 15%,transparent)}
+  #landmarkList .lm-dot{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor;background:currentColor}
+  #landmarkList .lm-info{flex:1;min-width:0}
+  #landmarkList .lm-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #landmarkList .lm-type{font-size:10px;color:var(--muted);margin-top:1px}
+  #landmarkList .lm-h{font-size:11px;font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
+
+  .district-note{margin-top:10px;padding:8px 9px;border-radius:7px;font-size:11px;line-height:1.55;color:var(--muted);
+    background:color-mix(in srgb,var(--border) 6%,transparent);border:1px dashed color-mix(in srgb,var(--border) 24%,transparent)}
+  .district-note b{color:var(--text)}
+
+  /* ---------- Right Controls ---------- */
+  .fx-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .fx-btn{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;border-radius:7px;font-size:11.5px;cursor:pointer;
+    border:1px solid color-mix(in srgb,var(--border) 26%,transparent);background:color-mix(in srgb,var(--border) 6%,transparent);transition:all .18s}
+  .fx-btn:hover{border-color:var(--hl)}
+  .fx-btn .led{width:7px;height:7px;border-radius:50%;background:var(--muted);opacity:.45;transition:all .18s}
+  .fx-btn.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--text)}
+  .fx-btn.on .led{background:var(--hl);opacity:1;box-shadow:0 0 8px var(--hl)}
+
+  .weather-row{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .w-btn{padding:6px 4px;border-radius:7px;font-size:11.5px;cursor:pointer;text-align:center;
+    border:1px solid color-mix(in srgb,var(--border) 26%,transparent);background:color-mix(in srgb,var(--border) 6%,transparent);transition:all .18s}
+  .w-btn:hover{border-color:var(--hl)}
+  .w-btn.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:600;box-shadow:0 0 12px color-mix(in srgb,var(--accent) 45%,transparent)}
+  .light-ui .w-btn.on{color:#ffffff;box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 35%,transparent)}
+
+  .slider-wrap{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+  .slider-wrap input[type="range"]{flex:1;accent-color:var(--accent);cursor:pointer;height:4px}
+  .slider-wrap b{color:var(--text);font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
+
+  #themeChips{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .chip{display:flex;align-items:center;gap:6px;font-size:11.5px;padding:6px 8px;border-radius:8px;cursor:pointer;
+    border:1px solid color-mix(in srgb,var(--border) 26%,transparent);background:color-mix(in srgb,var(--border) 5%,transparent);transition:all .18s}
+  .chip i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none;border:1px solid rgba(255,255,255,.35)}
+  .chip:hover{border-color:var(--hl)}
+  .chip.on{background:color-mix(in srgb,var(--hl) 18%,transparent);border-color:var(--hl);font-weight:600}
+
+  /* ---------- Bottom Floating Toolbar ---------- */
+  .toolbar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:5;display:flex;gap:7px;align-items:center;padding:7px 11px;border-radius:999px;white-space:nowrap}
+  .toolbar.panel::before,.toolbar.panel::after{display:none}
+  .tg{font-size:12px;padding:6px 13px;border-radius:999px;border:1px solid color-mix(in srgb,var(--border) 32%,transparent);
+    background:color-mix(in srgb,var(--border) 7%,transparent);cursor:pointer;transition:all .18s;display:inline-flex;align-items:center;gap:5px}
+  .tg:hover{border-color:var(--hl);background:color-mix(in srgb,var(--hl) 15%,transparent)}
+  .tg.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:600;box-shadow:0 0 14px color-mix(in srgb,var(--accent) 48%,transparent)}
+  .light-ui .tg.on{color:#ffffff;box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 35%,transparent)}
+  .tg.rec{background:#ef4444;border-color:#ff7b7b;color:#fff;animation:recPulse 1.1s ease-in-out infinite}
+  @keyframes recPulse{0%,100%{box-shadow:0 0 8px rgba(239,68,68,.55)}50%{box-shadow:0 0 18px rgba(239,68,68,.95)}}
+  .tb-sep{width:1px;height:18px;background:var(--panel-line);margin:0 2px}
+  .hint{font-size:11px;color:var(--muted);padding:0 6px}
+
+  /* ---------- Tooltip & 3D Landmark Labels ---------- */
+  #tooltip{position:fixed;z-index:7;pointer-events:none;min-width:210px;padding:11px 13px;border-radius:9px;opacity:0;transform:translate(14px,14px);transition:opacity .14s;
+    background:var(--panel-bg);border:1px solid var(--hl);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    box-shadow:0 8px 28px rgba(0,0,0,.35), 0 0 18px color-mix(in srgb,var(--hl) 28%,transparent)}
+  #tooltip.show{opacity:1}
+  .tt-name{font-size:15px;font-weight:700;color:var(--hl);margin-bottom:2px}
+  .tt-sub{font-size:11px;color:var(--muted);margin-bottom:7px}
+  .tt-row{display:flex;justify-content:space-between;gap:14px;font-size:11.5px;color:var(--muted);line-height:1.75}
+  .tt-row b{color:var(--text);font-variant-numeric:tabular-nums}
+  .tt-hint{margin-top:6px;padding-top:5px;border-top:1px dashed color-mix(in srgb,var(--border) 28%,transparent);font-size:10.5px;color:var(--accent)}
+
+  .lm-tag{display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.6px;white-space:nowrap;
+    color:var(--text);background:color-mix(in srgb,var(--panel-bg) 88%,transparent);border:1px solid color-mix(in srgb,var(--hl) 70%,transparent);
+    box-shadow:0 2px 12px rgba(0,0,0,.45), 0 0 10px color-mix(in srgb,var(--accent) 30%,transparent);transition:transform .2s,border-color .2s}
+  .lm-tag i{width:6px;height:6px;border-radius:50%;background:var(--hl);box-shadow:0 0 6px var(--hl)}
+  .lm-tag.active{border-color:var(--hl);transform:scale(1.1);background:color-mix(in srgb,var(--hl) 22%,var(--panel-bg))}
+  .light-ui .lm-tag{background:rgba(255,255,255,.86);color:#0f172a;box-shadow:0 3px 12px rgba(15,23,42,.14)}
+
+  #toast{position:fixed;top:82px;left:50%;transform:translateX(-50%);z-index:12;padding:7px 16px;border-radius:999px;font-size:12px;
+    background:var(--panel-bg);border:1px solid var(--hl);color:var(--text);backdrop-filter:blur(10px);opacity:0;transition:opacity .25s;pointer-events:none;
+    box-shadow:0 4px 20px rgba(0,0,0,.35)}
+  #toast.show{opacity:1}
+
+  @media (max-width:1120px){.left,.right{width:236px}.hint{display:none}}
+  @media (max-width:860px){.left,.right{display:none}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="labels"></div>
+<div id="stormFlash"></div>
+
+<header class="topbar">
+  <div class="tb-side">
+    <span id="clock">--</span>
+    <span class="pill-status" id="weatherPill">天气：晴朗</span>
+  </div>
+  <div class="tb-title">
+    <h1>智慧城市 · 数字孪生街区</h1>
+    <div class="tb-sub">SMART CITY · 3D DIGITAL TWIN CBD</div>
+  </div>
+  <div class="tb-side">
+    <span class="badge">示例数据</span>
+    <span class="pill-status" id="themePill">科技蓝大屏</span>
+  </div>
+</header>
+
+<aside class="panel left">
+  <h3>街区运行态势 <small>CBD 核心区</small></h3>
+  <div class="kpis">
+    <div class="kpi"><div class="k">数字建筑</div><div class="v" id="kBuildings">0<small>栋</small></div></div>
+    <div class="kpi"><div class="k">核心地标</div><div class="v" id="kLandmarks">5<small>座</small></div></div>
+    <div class="kpi"><div class="k">实时客流</div><div class="v" id="kTraffic">148,620</div></div>
+    <div class="kpi"><div class="k">能效指数</div><div class="v" id="kEnergy">94.2<small>%</small></div></div>
+  </div>
+
+  <h3 class="section-gap">核心地标导航 <small>悬停/点击聚焦</small></h3>
+  <ul id="landmarkList"></ul>
+
+  <div class="district-note">
+    <b>滨江智慧指挥圈</b>：已接入电子围栏周界防护、主干道车流感知与广域雷达监测扇区。按 <b>Esc</b> 返回全景。
+  </div>
+</aside>
+
+<aside class="panel right">
+  <h3>数字孪生图层 <small>实时开关</small></h3>
+  <div class="fx-grid">
+    <button class="fx-btn on" id="tgScan"><span>建筑扫光</span><i class="led"></i></button>
+    <button class="fx-btn on" id="tgWindows"><span>夜景灯光</span><i class="led"></i></button>
+    <button class="fx-btn on" id="tgRoads"><span>道路流光</span><i class="led"></i></button>
+    <button class="fx-btn on" id="tgFence"><span>电子围栏</span><i class="led"></i></button>
+    <button class="fx-btn on" id="tgRadar"><span>雷达扫描</span><i class="led"></i></button>
+    <button class="fx-btn on" id="tgLabels"><span>地标标签</span><i class="led"></i></button>
+  </div>
+
+  <h3 class="section-gap">动态天气系统 <small>粒子 + 雾效</small></h3>
+  <div class="weather-row" id="weatherBtns">
+    <button class="w-btn on" data-weather="clear">晴</button>
+    <button class="w-btn" data-weather="rain">雨</button>
+    <button class="w-btn" data-weather="snow">雪</button>
+    <button class="w-btn" data-weather="storm">雷暴</button>
+  </div>
+  <div class="slider-wrap">
+    <span>天气强度</span>
+    <input type="range" id="weatherIntensity" min="15" max="100" value="78" />
+    <b id="weatherVal">78%</b>
+  </div>
+
+  <h3 class="section-gap">视觉主题 <small>4 套预设</small></h3>
+  <div id="themeChips"></div>
+</aside>
+
+<div class="panel toolbar">
+  <button class="tg" id="btnGrow">🌱 建筑生长</button>
+  <button class="tg on" id="tgRotate">自动旋转</button>
+  <button class="tg" id="btnReset">全景视角</button>
+  <span class="tb-sep"></span>
+  <button class="tg" id="btnShot">📷 截图</button>
+  <button class="tg" id="btnRec">⏺ 录屏</button>
+  <span class="hint">拖拽旋转 · 滚轮缩放 · 点击地标聚焦</span>
+</div>
+
+<div id="tooltip"></div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+/* =============================================================================
+ * 1. CONFIG & THEMES (copied from themes/themes.json)
+ * ===========================================================================*/
+const QS = new URLSearchParams(location.search);
+const CONFIG = {
+  seed: 20260719,
+  defaultTheme: 'tech-blue',
+  autoRotate: !QS.has('shot'),
+  introAnimation: !QS.has('shot'),
+  growthDuration: 2.75,
+  homePos: new THREE.Vector3(-82, 68, 114),
+  homeTarget: new THREE.Vector3(2, 7.0, -2),
+};
+
+const THEMES = {
+  'tech-blue': {
+    label: '科技蓝大屏',
+    family: ['dataviz', 'globe'],
+    background: '#020b1a',
+    backgroundGradient: ['#04173a', '#01050f'],
+    fog: { color: '#020b1a', near: 80, far: 400 },
+    land: { top: '#0a3a6b', side: '#06244a', opacity: 0.92, metalness: 0.2, roughness: 0.6 },
+    border: { color: '#3fd0ff', glow: '#00b4ff', width: 1.5 },
+    highlight: '#00ffd5',
+    accent: ['#00e5ff', '#00ffa3', '#ffd23f', '#ff5d73'],
+    ramp: ['#0b3c6f', '#1066a8', '#1b9fe0', '#3fd0ff', '#a6f0ff'],
+    lights: { ambient: ['#4a7bd1', 0.6], directional: ['#9fd8ff', 1.2] },
+    postfx: { bloom: { strength: 1.1, radius: 0.4, threshold: 0.15 } },
+    effects: ['scanline', 'borderFlow', 'gridFloor', 'particles'],
+    font: { family: "'PingFang SC','Microsoft YaHei',sans-serif", color: '#cfefff' },
+    city: {
+      ground: '#030b1a',
+      asphalt: '#061428',
+      bldgLow: '#04142b',
+      bldgMid: '#08254a',
+      bldgHi: '#0e4178',
+      heroBody: '#0b2f59',
+      waterDeep: '#021228',
+      waterShallow: '#093c69',
+      waterGlow: '#29c8ff',
+      winPrimary: '#63deff',
+      winWarm: '#ffc86b',
+      roadA: '#00e5ff',
+      roadB: '#ffbe3d',
+      park: '#062933',
+      bloomScale: 0.38,
+      bloomThreshold: 0.68,
+    },
+  },
+  'cyberpunk': {
+    label: '赛博朋克霓虹',
+    family: ['dataviz', 'geo', 'stylized'],
+    background: '#0b0014',
+    backgroundGradient: ['#1a0033', '#05000a'],
+    fog: { color: '#12001f', near: 60, far: 350 },
+    land: { top: '#1d0b3a', side: '#0e0420', opacity: 0.95, metalness: 0.6, roughness: 0.3 },
+    border: { color: '#ff2bd6', glow: '#ff00c8', width: 2 },
+    highlight: '#fff200',
+    accent: ['#ff2bd6', '#00f0ff', '#fff200', '#7c3aff'],
+    ramp: ['#2a0a4a', '#6a00a8', '#c400ff', '#ff2bd6', '#ffb3f0'],
+    lights: { ambient: ['#7c3aff', 0.5], directional: ['#ff7ae0', 1.0] },
+    postfx: { bloom: { strength: 1.6, radius: 0.5, threshold: 0.1 }, chromaticAberration: 0.002 },
+    effects: ['gridFloor', 'borderFlow', 'glitch'],
+    font: { family: "'Orbitron','PingFang SC',sans-serif", color: '#ffd6f6' },
+    city: {
+      ground: '#090212',
+      asphalt: '#120524',
+      bldgLow: '#0e051f',
+      bldgMid: '#1d0b3d',
+      bldgHi: '#341366',
+      heroBody: '#240d4d',
+      waterDeep: '#0d0320',
+      waterShallow: '#380963',
+      waterGlow: '#e829c5',
+      winPrimary: '#ff4be0',
+      winWarm: '#00eaff',
+      roadA: '#ff2bd6',
+      roadB: '#00f0ff',
+      park: '#180930',
+      bloomScale: 0.35,
+      bloomThreshold: 0.60,
+    },
+  },
+  'dark-elegant': {
+    label: '暗夜金',
+    family: ['dataviz', 'geo', 'globe'],
+    background: '#0d0d0f',
+    backgroundGradient: ['#1a1a1f', '#050506'],
+    fog: { color: '#0d0d0f', near: 100, far: 450 },
+    land: { top: '#1c1c22', side: '#111115', opacity: 1, metalness: 0.4, roughness: 0.5 },
+    border: { color: '#c9a45c', glow: '#e8c27a', width: 1.2 },
+    highlight: '#ffd27a',
+    accent: ['#e8c27a', '#ffffff', '#9b8458', '#d46a4c'],
+    ramp: ['#2b2418', '#5a4a2c', '#8f7444', '#c9a45c', '#f4dca2'],
+    lights: { ambient: ['#ffffff', 0.3], directional: ['#ffe6b0', 1.1] },
+    postfx: { bloom: { strength: 0.6, radius: 0.3, threshold: 0.4 } },
+    effects: ['borderFlow'],
+    font: { family: "'Noto Serif SC','PingFang SC',serif", color: '#f1e3c2' },
+    city: {
+      ground: '#0a0a0d',
+      asphalt: '#131317',
+      bldgLow: '#111116',
+      bldgMid: '#1c1b21',
+      bldgHi: '#2f2920',
+      heroBody: '#211f24',
+      waterDeep: '#0b0d12',
+      waterShallow: '#282218',
+      waterGlow: '#d4af64',
+      winPrimary: '#f5c76e',
+      winWarm: '#ffebc2',
+      roadA: '#ffd27a',
+      roadB: '#e07a52',
+      park: '#171714',
+      bloomScale: 0.54,
+      bloomThreshold: 0.66,
+    },
+  },
+  'minimal-light': {
+    label: '极简浅色商务',
+    family: ['dataviz', 'geo'],
+    background: '#f5f7fa',
+    backgroundGradient: ['#ffffff', '#e9edf3'],
+    fog: null,
+    land: { top: '#ffffff', side: '#d5dbe5', opacity: 1, metalness: 0, roughness: 0.9 },
+    border: { color: '#9aa6b8', glow: null, width: 1 },
+    highlight: '#2f6bff',
+    accent: ['#2f6bff', '#14b8a6', '#f59e0b', '#ef4444'],
+    ramp: ['#e6eeff', '#b8ccff', '#7aa0ff', '#3f6fff', '#1d3fbf'],
+    lights: { ambient: ['#ffffff', 0.8], directional: ['#ffffff', 0.9] },
+    postfx: { ssao: true, softShadows: true },
+    effects: ['shadowFloor'],
+    font: { family: "'Inter','PingFang SC',sans-serif", color: '#1f2937' },
+    city: {
+      ground: '#e6ecf3',
+      asphalt: '#c4cfde',
+      bldgLow: '#cdd7e5',
+      bldgMid: '#e6edf6',
+      bldgHi: '#ffffff',
+      heroBody: '#f1f5fa',
+      waterDeep: '#6eaee2',
+      waterShallow: '#b0daf7',
+      waterGlow: '#e8f6ff',
+      winPrimary: '#3b82f6',
+      winWarm: '#0ea5e9',
+      roadA: '#2f6bff',
+      roadB: '#0d9488',
+      park: '#c2e3d0',
+      bloomScale: 0,
+      bloomThreshold: 1,
+    },
+  },
+};
+
+const getStoredTheme = () => { try { return localStorage.getItem('3dmap-city-twin-theme'); } catch (_) { return null; } };
+let themeKey = [QS.get('theme'), getStoredTheme()].find(k => k && THEMES[k]) || CONFIG.defaultTheme;
+let THEME = THEMES[themeKey];
+const isLightTheme = (t = THEME) => new THREE.Color(t.background).getHSL({}).l > 0.5;
+
+/* =============================================================================
+ * 2. UTILITIES (Deterministic RNG, Formatting, HTML Escape)
+ * ===========================================================================*/
+const $ = (id) => document.getElementById(id);
+const fmt = (v) => Math.round(v).toLocaleString('zh-CN');
+const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(CONFIG.seed);
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+/* =============================================================================
+ * 3. INLINED SNIPPETS (Metal-safe GLSL: city-effects, lightwall, weather, recorder)
+ * ===========================================================================*/
+
+/**
+ * patchBuildingShader — Procedural lit night windows + vertical city-wide scan
+ * wave + radial CBD pulse wave on MeshStandardMaterial / InstancedMesh.
+ */
+function patchBuildingShader(THREE, mat, sharedU) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = sharedU.time;
+    sh.uniforms.uScanColor = sharedU.scanColor;
+    sh.uniforms.uWinColor = sharedU.winColor;
+    sh.uniforms.uWinColor2 = sharedU.winColor2;
+    sh.uniforms.uWinIntensity = sharedU.winIntensity;
+    sh.uniforms.uScanIntensity = sharedU.scanIntensity;
+    sh.uniforms.uScanMaxY = sharedU.scanMaxY;
+    sh.uniforms.uScanRadius = sharedU.scanRadius;
+    sh.uniforms.uRoofGlow = sharedU.roofGlow;
+
+    sh.vertexShader = 'varying vec3 vCityW; varying vec3 vCityN;\n' + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvCityN = objectNormal;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec4 cityWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          cityWp = instanceMatrix * cityWp;
+        #endif
+        vCityW = (modelMatrix * cityWp).xyz;`);
+
+    sh.fragmentShader = `
+      uniform float uTime, uWinIntensity, uScanIntensity, uScanMaxY, uScanRadius, uRoofGlow;
+      uniform vec3 uScanColor, uWinColor, uWinColor2;
+      varying vec3 vCityW; varying vec3 vCityN;
+      float cityHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    ` + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        // Subtle vertical ambient occlusion so towers ground cleanly in both dark & light themes
+        diffuseColor.rgb *= mix(0.74, 1.04, smoothstep(0.0, 12.0, vCityW.y));
+      `)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      // Procedural night windows on side facades only (not roofs)
+      float isWall = 1.0 - smoothstep(0.55, 0.85, abs(vCityN.y));
+      vec2 wCoord = vec2(vCityW.x + vCityW.z, vCityW.y) * vec2(1.08, 0.82);
+      vec2 wCell = floor(wCoord);
+      vec2 wF = fract(wCoord);
+      float wBox = step(0.22, wF.x) * step(wF.x, 0.78) * step(0.28, wF.y) * step(wF.y, 0.70);
+      float hVal = cityHash(wCell);
+      float wLit = step(0.48, hVal) * (0.66 + 0.34 * sin(uTime * 0.65 + cityHash(wCell * 1.7) * 6.283));
+      float hMask = smoothstep(0.7, 2.4, vCityW.y);
+      vec3 winTone = mix(uWinColor, uWinColor2, step(0.76, hVal));
+      totalEmissiveRadiance += winTone * wBox * wLit * isWall * hMask * uWinIntensity;
+
+      // Subtle architectural roof-edge / upper-facade sheen
+      float hGrad = smoothstep(6.0, 42.0, vCityW.y);
+      totalEmissiveRadiance += uScanColor * hGrad * (1.0 - isWall * 0.65) * uRoofGlow;
+
+      // Vertical scan wave sweeping upward across all towers
+      float sy = mod(uTime * 11.5, uScanMaxY);
+      float dy = (vCityW.y - sy) / 1.35;
+      float vBand = exp(-dy * dy);
+
+      // Radial city pulse from CBD center
+      float rd = length(vCityW.xz - vec2(4.0, -8.0));
+      float sr = mod(uTime * 28.0, uScanRadius);
+      float dr = (rd - sr) / 2.6;
+      float rBand = exp(-dr * dr) * (1.0 - smoothstep(uScanRadius * 0.72, uScanRadius, rd));
+
+      totalEmissiveRadiance += uScanColor * (vBand * 0.58 + rBand * 0.44) * uScanIntensity;
+    `);
+  };
+  mat.customProgramCacheKey = () => 'city-twin-building-v2';
+  return mat;
+}
+
+/**
+ * createRoadFlow — Merge road polylines into a single glowing ribbon mesh with
+ * animated light pulses. Accepts [x, z] or [x, z, y] points per polyline.
+ */
+function createRoadFlow(THREE, polylines, opts = {}) {
+  const { width = 0.55, y = 0.14, color = '#00e5ff', headColor = '#ffffff', speed = 18, dashLen = 14, gapLen = 38 } = opts;
+  const positions = [], uvs = [], phases = [], indices = [];
+  let vBase = 0;
+
+  polylines.forEach((line, li) => {
+    if (line.length < 2) return;
+    const phase = ((li * 0.371) % 1);
+    let dist = 0;
+    for (let i = 0; i < line.length; i++) {
+      const p = line[i];
+      const prev = line[Math.max(0, i - 1)];
+      const next = line[Math.min(line.length - 1, i + 1)];
+      if (i > 0) dist += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+      let tx = next[0] - prev[0], tz = next[1] - prev[1];
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl; tz /= tl;
+      const nx = -tz * width * 0.5, nz = tx * width * 0.5;
+      const py = p[2] !== undefined ? p[2] : y;
+      positions.push(p[0] - nx, py, p[1] - nz, p[0] + nx, py, p[1] + nz);
+      uvs.push(dist, 0, dist, 1);
+      phases.push(phase, phase);
+      if (i > 0) {
+        const a = vBase + (i - 1) * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    vBase += line.length * 2;
+  });
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phases, 1));
+  geo.setIndex(indices);
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(color) },
+    uHead: { value: new THREE.Color(headColor) },
+    uSpeed: { value: speed },
+    uDash: { value: dashLen },
+    uPeriod: { value: dashLen + gapLen },
+    uIntensity: { value: 1.0 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute float aPhase;
+      varying vec2 vUv; varying float vPhase;
+      void main() { vUv = uv; vPhase = aPhase; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      uniform float uTime, uSpeed, uDash, uPeriod, uIntensity;
+      uniform vec3 uColor, uHead;
+      varying vec2 vUv; varying float vPhase;
+      void main() {
+        float pos = mod(vUv.x - uTime * uSpeed + vPhase * uPeriod, uPeriod);
+        float inDash = step(pos, uDash);
+        float t = clamp(pos / max(uDash, 1e-4), 0.0, 1.0);
+        // Metal-safe trail falloff (bright head at t -> 1, fading tail at t -> 0)
+        float trail = pow(max(t, 1e-4), 2.4) * step(1e-4, t) * inDash;
+        float core = 1.0 - abs(vUv.y - 0.5) * 2.0;
+        float edge = smoothstep(0.0, 0.45, core);
+        vec3 col = mix(uColor, uHead, trail * trail * 0.72) * (0.48 + trail * 1.75) * uIntensity;
+        float alpha = (0.16 + trail * 0.88) * edge;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 3;
+  return {
+    mesh,
+    uniforms,
+    update(elapsed) { uniforms.uTime.value = elapsed; },
+    setColor(c, h) { uniforms.uColor.value.set(c); if (h) uniforms.uHead.value.set(h); },
+    setLightMode(light) {
+      mat.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending;
+      uniforms.uIntensity.value = light ? 0.88 : 1.0;
+      mat.needsUpdate = true;
+    },
+    dispose() { geo.dispose(); mat.dispose(); },
+  };
+}
+
+/**
+ * createRadarSector — Rotating glowing radar sweep disc with concentric range rings.
+ */
+function createRadarSector(THREE, opts = {}) {
+  const { radius = 16, y = 0.22, color = '#00ffd5', speed = 0.55, opacity = 0.82 } = opts;
+  const geo = new THREE.PlaneGeometry(radius * 2, radius * 2).rotateX(-Math.PI / 2);
+  const uniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(color) },
+    uSpeed: { value: speed },
+    uOpacity: { value: opacity },
+    uBoost: { value: 1.0 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform float uTime, uSpeed, uOpacity, uBoost;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        // Metal-safe atan guard at exact origin (r == 0)
+        float ang = (r > 1e-4) ? (atan(p.y, p.x) / 6.2831853 + 0.5) : 0.0;
+        float s = fract(ang - uTime * uSpeed);
+        float sector = pow(max(s, 1e-4), 4.6) * step(1e-4, s);
+        float lead = smoothstep(0.984, 1.0, s) * 1.08;
+        float rings = smoothstep(0.026, 0.0, abs(fract(r * 4.0) - 0.5) * 0.5) * 0.34;
+        float crossHair = (smoothstep(0.012, 0.0, abs(p.x)) + smoothstep(0.012, 0.0, abs(p.y))) * 0.18;
+        float outer = smoothstep(0.96, 1.0, r) * 0.68;
+        float a = (sector * 0.58 + lead * 0.85 + rings + crossHair + outer) * (1.0 - smoothstep(0.99, 1.0, r)) * uOpacity;
+        gl_FragColor = vec4(uColor * (0.88 + lead * 0.55) * uBoost, clamp(a, 0.0, 1.0));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.y = y;
+  mesh.renderOrder = 2;
+  return {
+    mesh,
+    uniforms,
+    update(elapsed) { uniforms.uTime.value = elapsed; },
+    setColor(c) { uniforms.uColor.value.set(c); },
+    setLightMode(light) {
+      mat.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending;
+      uniforms.uOpacity.value = light ? 0.65 : opacity;
+      uniforms.uBoost.value = light ? 0.85 : 1.05;
+      mat.needsUpdate = true;
+    },
+    dispose() { geo.dispose(); mat.dispose(); },
+  };
+}
+
+/**
+ * animateBuildingGrowth — Staggered elastic growth animation from ground up
+ * for procedural InstancedMesh buildings.
+ */
+const _growDummy = new THREE.Object3D();
+function elasticRise(u) {
+  if (u <= 0) return 0.0005;
+  if (u >= 1) return 1;
+  const c1 = 1.35;
+  const c3 = c1 + 1;
+  const t = u - 1;
+  return Math.max(0.001, 1 + c3 * t * t * t + c1 * t * t);
+}
+
+function animateBuildingGrowth(instancedMesh, specs, progress) {
+  const span = 0.48;
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const u = Math.max(0, Math.min(1, (progress - sp.delay) / span));
+    const k = elasticRise(u);
+    const curH = Math.max(0.002, sp.h * k);
+    _growDummy.position.set(sp.x, (sp.baseY || 0) * k, sp.z);
+    _growDummy.rotation.set(0, sp.rotY || 0, 0);
+    _growDummy.scale.set(sp.w, curH, sp.d);
+    _growDummy.updateMatrix();
+    instancedMesh.setMatrixAt(i, _growDummy.matrix);
+  }
+  instancedMesh.instanceMatrix.needsUpdate = true;
+}
+
+/**
+ * createLightWall — 3D 电子围栏 / 边界光墙 (from snippets/lightwall.js)
+ */
+function createLightWall(THREE, points, opts = {}) {
+  const {
+    height = 7.8,
+    baseY = 0.08,
+    closed = true,
+    color = '#00ffd5',
+    accent = '#00e5ff',
+    opacity = 0.78,
+    speed = 0.65,
+    additive = true,
+  } = opts;
+
+  const pts = closed ? [...points, points[0]] : [...points];
+  const n = pts.length;
+  const positions = new Float32Array(n * 2 * 3);
+  const uvs = new Float32Array(n * 2 * 2);
+  const indices = [];
+
+  let totalLen = 0;
+  const dists = [0];
+  for (let i = 1; i < n; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const ax = a.x ?? a[0], az = a.z ?? a[1];
+    const bx = b.x ?? b[0], bz = b.z ?? b[1];
+    totalLen += Math.hypot(bx - ax, bz - az);
+    dists.push(totalLen);
+  }
+  const invLen = totalLen > 1e-5 ? 1 / totalLen : 1;
+
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const x = p.x ?? p[0];
+    const y = (p.y !== undefined && !Array.isArray(p)) ? p.y : baseY;
+    const z = p.z ?? p[1];
+    const u = dists[i] * invLen;
+
+    const vi = i * 2;
+    positions.set([x, y, z], vi * 3);
+    positions.set([x, y + height, z], (vi + 1) * 3);
+    uvs.set([u, 0], vi * 2);
+    uvs.set([u, 1], (vi + 1) * 2);
+
+    if (i < n - 1) {
+      const a = vi, b = vi + 1, c = vi + 2, d = vi + 3;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uColor: { value: new THREE.Color(color) },
+    uAccent: { value: new THREE.Color(accent) },
+    uOpacity: { value: opacity },
+    uSpeed: { value: speed },
+    uRepeatU: { value: Math.max(4, Math.round(totalLen / 12)) },
+    uBoost: { value: 1.0 },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime, uOpacity, uSpeed, uRepeatU, uBoost;
+      uniform vec3 uColor, uAccent;
+      varying vec2 vUv;
+      void main() {
+        float h = clamp(vUv.y, 0.0, 1.0);
+        // Metal-safe fade (avoid pow(0, y))
+        float invH = max(1.0 - h, 1e-4);
+        float baseFade = pow(invH, 1.85) * step(1e-4, 1.0 - h);
+
+        // Rising pulse wave
+        float wave = fract(h * 1.6 - uTime * uSpeed);
+        float band = smoothstep(0.0, 0.14, wave) * (1.0 - smoothstep(0.14, 0.42, wave));
+
+        // Subtle horizontal flowing energy streaks along perimeter
+        float flow = 0.5 + 0.5 * sin(vUv.x * uRepeatU * 6.2831853 - uTime * uSpeed * 3.2);
+        float streak = flow * flow;
+
+        // Bright bottom anchor edge
+        float rim = smoothstep(0.11, 0.0, h) * 0.75;
+
+        vec3 col = mix(uColor, uAccent, clamp(h * 0.7 + band * 0.4, 0.0, 1.0));
+        col *= (0.78 + band * 0.58 + rim * 0.55) * uBoost;
+        float alpha = (baseFade * (0.48 + 0.42 * streak) + band * 0.36 * invH + rim) * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 4;
+
+  return {
+    mesh,
+    uniforms,
+    update(elapsed) { uniforms.uTime.value = elapsed; },
+    setColor(c, ac) {
+      uniforms.uColor.value.set(c);
+      if (ac) uniforms.uAccent.value.set(ac);
+    },
+    setOpacity(v) { uniforms.uOpacity.value = v; },
+    setLightMode(light) {
+      mat.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending;
+      uniforms.uOpacity.value = light ? 0.58 : opacity;
+      uniforms.uBoost.value = light ? 0.82 : 1.0;
+      mat.needsUpdate = true;
+    },
+    dispose() { geo.dispose(); mat.dispose(); },
+  };
+}
+
+/**
+ * createWeatherSystem — 晴 / 雨 / 雪 / 雷暴 + 雾 + 闪电 (from snippets/weather.js)
+ */
+function createWeatherSystem(THREE, scene, opts = {}) {
+  const { area = 210, height = 88, rainCount = 3200, snowCount = 2000, onFlash = null } = opts;
+
+  const group = new THREE.Group();
+  group.name = 'weather-system';
+  scene.add(group);
+
+  let mode = 'clear';
+  let intensity = 0.78;
+  let flashEnergy = 0;
+  let nextBoltAt = 1.8;
+
+  let s = 918273;
+  const wrnd = () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // ---- Rain (LineSegments streaks falling in vertex shader) ----
+  const rainPos = new Float32Array(rainCount * 2 * 3);
+  const rainSeed = new Float32Array(rainCount * 2 * 3);
+  for (let i = 0; i < rainCount; i++) {
+    const x = (wrnd() - 0.5) * area;
+    const y = wrnd() * height;
+    const z = (wrnd() - 0.5) * area;
+    const phase = wrnd();
+    const spd = 0.75 + wrnd() * 0.55;
+    const base = i * 6;
+    rainPos.set([x, y, z, x, y, z], base);
+    rainSeed.set([phase, spd, 0, phase, spd, 1], base);
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+  rainGeo.setAttribute('aSeed', new THREE.BufferAttribute(rainSeed, 3));
+  const rainU = {
+    uTime: { value: 0 },
+    uHeight: { value: height },
+    uSpeed: { value: 62 },
+    uStreak: { value: 2.5 },
+    uSlant: { value: new THREE.Vector2(1.4, 0.4) },
+    uColor: { value: new THREE.Color('#9ed8ff') },
+    uOpacity: { value: 0.55 },
+  };
+  const rainMat = new THREE.ShaderMaterial({
+    uniforms: rainU,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime, uHeight, uSpeed, uStreak;
+      uniform vec2 uSlant;
+      varying float vTip;
+      void main() {
+        vTip = aSeed.z;
+        vec3 p = position;
+        float fall = mod(p.y - uTime * uSpeed * aSeed.y + aSeed.x * uHeight, uHeight);
+        p.y = fall + vTip * uStreak;
+        p.x += (vTip * uSlant.x) + sin(uTime * 0.6 + aSeed.x * 6.283) * 0.4;
+        p.z += vTip * uSlant.y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity; varying float vTip;
+      void main() {
+        float a = mix(0.92, 0.16, vTip) * uOpacity;
+        gl_FragColor = vec4(uColor, a);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const rainMesh = new THREE.LineSegments(rainGeo, rainMat);
+  rainMesh.visible = false;
+  rainMesh.frustumCulled = false;
+  rainMesh.renderOrder = 6;
+  group.add(rainMesh);
+
+  // ---- Snow (soft circular points drifting downward) ----
+  const snowPos = new Float32Array(snowCount * 3);
+  const snowSeed = new Float32Array(snowCount * 3);
+  for (let i = 0; i < snowCount; i++) {
+    snowPos.set([(wrnd() - 0.5) * area, wrnd() * height, (wrnd() - 0.5) * area], i * 3);
+    snowSeed.set([wrnd() * 6.283, 0.6 + wrnd() * 0.7, 0.65 + wrnd() * 0.9], i * 3);
+  }
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  snowGeo.setAttribute('aSeed', new THREE.BufferAttribute(snowSeed, 3));
+  const snowU = {
+    uTime: { value: 0 },
+    uHeight: { value: height },
+    uSize: { value: 12.0 },
+    uColor: { value: new THREE.Color('#eef7ff') },
+    uOpacity: { value: 0.88 },
+  };
+  const snowMat = new THREE.ShaderMaterial({
+    uniforms: snowU,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime, uHeight, uSize;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        p.y = mod(p.y - uTime * 7.8 * aSeed.y, uHeight);
+        p.x += sin(uTime * 0.9 + aSeed.x + p.y * 0.08) * 2.4;
+        p.z += cos(uTime * 0.7 + aSeed.x * 1.3 + p.y * 0.06) * 2.0;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp((uSize * aSeed.z * 95.0) / max(-mv.z, 1.0), 1.8, 10.5);
+        vAlpha = smoothstep(0.0, 4.0, p.y) * smoothstep(uHeight, uHeight - 6.0, p.y);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity; varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float soft = smoothstep(1.0, 0.15, d);
+        gl_FragColor = vec4(uColor, soft * vAlpha * uOpacity);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const snowMesh = new THREE.Points(snowGeo, snowMat);
+  snowMesh.visible = false;
+  snowMesh.frustumCulled = false;
+  snowMesh.renderOrder = 6;
+  group.add(snowMesh);
+
+  // ---- Lightning flash light (storm mode) ----
+  const boltLight = new THREE.PointLight('#d6ecff', 0, area * 2.5, 1.1);
+  boltLight.position.set(0, height * 0.85, 0);
+  group.add(boltLight);
+
+  function sync() {
+    const k = Math.max(0, Math.min(1, intensity));
+    rainMesh.visible = (mode === 'rain' || mode === 'storm') && k > 0.01;
+    snowMesh.visible = mode === 'snow' && k > 0.01;
+    rainGeo.setDrawRange(0, Math.floor(rainCount * (0.25 + 0.75 * k)) * 2);
+    snowGeo.setDrawRange(0, Math.floor(snowCount * (0.25 + 0.75 * k)));
+    rainU.uSpeed.value = mode === 'storm' ? 88 : 60;
+    rainU.uStreak.value = mode === 'storm' ? 3.5 : 2.3;
+    rainU.uSlant.value.set(mode === 'storm' ? 4.4 * k : 1.2, mode === 'storm' ? 1.8 * k : 0.35);
+    rainU.uOpacity.value = (mode === 'storm' ? 0.68 : 0.48) * (0.35 + 0.65 * k);
+    snowU.uOpacity.value = 0.88 * (0.35 + 0.65 * k);
+    if (mode !== 'storm') {
+      flashEnergy = 0;
+      boltLight.intensity = 0;
+      if (onFlash) onFlash(0);
+    }
+  }
+
+  return {
+    group,
+    setType(next) { mode = next; if (next === 'storm') nextBoltAt = 0.6; sync(); },
+    setIntensity(v) { intensity = Math.max(0, Math.min(1, v)); sync(); },
+    setColor(rainHex, snowHex) {
+      if (rainHex) rainU.uColor.value.set(rainHex);
+      if (snowHex) snowU.uColor.value.set(snowHex);
+    },
+    setLightMode(light) {
+      rainMat.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending;
+      rainU.uColor.value.set(light ? '#3b6ea5' : '#a8dcff');
+      snowU.uColor.value.set(light ? '#7c93b2' : '#eef7ff');
+      rainMat.needsUpdate = true;
+    },
+    getState() { return { mode, intensity, flashEnergy }; },
+    update(elapsed, dt) {
+      rainU.uTime.value = elapsed;
+      snowU.uTime.value = elapsed;
+      if (mode === 'storm' && intensity > 0.12) {
+        if (elapsed >= nextBoltAt) {
+          flashEnergy = 0.9 + Math.random() * 0.55;
+          boltLight.position.set((Math.random() - 0.5) * area * 0.65, height * 0.85, (Math.random() - 0.5) * area * 0.65);
+          nextBoltAt = elapsed + 1.8 + Math.random() * (4.2 - 2.2 * intensity);
+        }
+        flashEnergy = Math.max(0, flashEnergy - dt * 4.8);
+        boltLight.intensity = flashEnergy * 620 * intensity;
+        if (onFlash) onFlash(flashEnergy * intensity);
+      } else if (flashEnergy > 0) {
+        flashEnergy = 0;
+        boltLight.intensity = 0;
+        if (onFlash) onFlash(0);
+      }
+    },
+    dispose() {
+      rainGeo.dispose(); rainMat.dispose();
+      snowGeo.dispose(); snowMat.dispose();
+      scene.remove(group);
+    },
+  };
+}
+
+/**
+ * createMapRecorder — PNG screenshot & WebM MediaRecorder export (from snippets/recorder.js)
+ */
+function createMapRecorder(canvas, opts = {}) {
+  const { filename = 'city-twin-3dmap', fps = 30, bitrate = 6_000_000, renderFrame = null, onStateChange = null } = opts;
+
+  let mediaRecorder = null;
+  let chunks = [];
+  let startMs = 0;
+  let timer = null;
+
+  const stamp = () => {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+
+  function downloadBlob(blob, ext) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}-${stamp()}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function capturePNG() {
+    if (renderFrame) renderFrame();
+    return new Promise((resolve, reject) => {
+      if (!canvas.toBlob) {
+        try {
+          const url = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = url; a.download = `${filename}-${stamp()}.png`; a.click();
+          resolve(true);
+        } catch (e) { reject(e); }
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) return reject(new Error('画布导出失败'));
+        downloadBlob(blob, 'png');
+        resolve(true);
+      }, 'image/png');
+    });
+  }
+
+  function pickMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    for (const m of ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4']) {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') return false;
+    if (!canvas.captureStream || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前浏览器不支持 canvas.captureStream / MediaRecorder 录屏');
+    }
+    const stream = canvas.captureStream(fps);
+    const mimeType = pickMime();
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate });
+    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = () => {
+      clearInterval(timer); timer = null;
+      stream.getTracks().forEach(t => t.stop());
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      if (chunks.length) downloadBlob(new Blob(chunks, { type: mimeType || 'video/webm' }), ext);
+      chunks = [];
+      if (onStateChange) onStateChange(false, 0);
+    };
+    mediaRecorder.start(250);
+    startMs = performance.now();
+    if (onStateChange) onStateChange(true, 0);
+    timer = setInterval(() => {
+      if (onStateChange) onStateChange(true, Math.floor((performance.now() - startMs) / 1000));
+    }, 500);
+    return true;
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    capturePNG,
+    startRecording,
+    stopRecording,
+    toggleRecording() { return this.isRecording() ? (stopRecording(), false) : startRecording(); },
+    isRecording() { return !!(mediaRecorder && mediaRecorder.state === 'recording'); },
+  };
+}
+
+/* =============================================================================
+ * 4. CORE THREE.JS RENDERER, SCENE, CAMERA & METAL-SAFE BLOOM COMPOSER
+ * ===========================================================================*/
+const stage = $('stage');
+const PR = () => Math.min(window.devicePixelRatio || 1, 2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(PR());
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+stage.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer({ element: $('labels') });
+labelRenderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 1600);
+camera.position.copy(CONFIG.homePos);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.075;
+controls.maxPolarAngle = Math.PI * 0.465;
+controls.minPolarAngle = 0.2;
+controls.minDistance = 26;
+controls.maxDistance = 230;
+controls.autoRotate = CONFIG.autoRotate;
+controls.autoRotateSpeed = 0.42;
+controls.target.copy(CONFIG.homeTarget);
+
+// Lights
+const ambientLight = new THREE.AmbientLight('#4a7bd1', 0.65);
+const hemiLight = new THREE.HemisphereLight('#7ec8ff', '#07142b', 0.55);
+const dirLight = new THREE.DirectionalLight('#9fd8ff', 1.35);
+dirLight.position.set(-55, 110, 68);
+const rimLight = new THREE.PointLight('#00e5ff', 380, 260, 1.5);
+rimLight.position.set(58, 52, -62);
+scene.add(ambientLight, hemiLight, dirLight, rimLight);
+
+// Default EffectComposer (Metal-safe: NO HalfFloatType + MSAA custom render target!)
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(PR());
+composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.42, 0.42);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Shared shader uniforms
+const SHARED_U = {
+  time: { value: 0 },
+  scanColor: { value: new THREE.Color('#00ffd5') },
+  winColor: { value: new THREE.Color('#7be8ff') },
+  winColor2: { value: new THREE.Color('#ffd27a') },
+  winIntensity: { value: 1.25 },
+  scanIntensity: { value: 1.0 },
+  scanMaxY: { value: 54.0 },
+  scanRadius: { value: 118.0 },
+  roofGlow: { value: 0.14 },
+};
+
+const fxState = {
+  scan: true,
+  windows: true,
+  roads: true,
+  fence: true,
+  radar: true,
+  labels: true,
+};
+
+/* =============================================================================
+ * 5. URBAN GEOMETRY DEFINITION (River, Bridges, Avenues, Plaza, Landmarks)
+ * ===========================================================================*/
+const RIVER_HALF_W = 9.5;
+const PLAZA_CENTER = { x: -13, z: 13 };
+const PLAZA_RADIUS = 11.4;
+
+// Winding S-curve river flowing across the south-east of the CBD
+const riverCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-140, 0, 56),
+  new THREE.Vector3(-76, 0, 52),
+  new THREE.Vector3(-22, 0, 44),
+  new THREE.Vector3(24, 0, 32),
+  new THREE.Vector3(60, 0, 10),
+  new THREE.Vector3(86, 0, -28),
+  new THREE.Vector3(112, 0, -82),
+  new THREE.Vector3(136, 0, -135),
+]);
+const riverSamples = riverCurve.getSpacedPoints(140);
+
+function distToRiver(x, z) {
+  let minD = Infinity;
+  for (let i = 0; i < riverSamples.length; i++) {
+    const p = riverSamples[i];
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+// Compute approximate river intersection z for x = 0, and x for z = 0
+function riverIntersectionForX(targetX) {
+  let best = riverSamples[0], minDiff = Infinity;
+  for (const p of riverSamples) {
+    const df = Math.abs(p.x - targetX);
+    if (df < minDiff) { minDiff = df; best = p; }
+  }
+  return best;
+}
+function riverIntersectionForZ(targetZ) {
+  let best = riverSamples[0], minDiff = Infinity;
+  for (const p of riverSamples) {
+    const df = Math.abs(p.z - targetZ);
+    if (df < minDiff) { minDiff = df; best = p; }
+  }
+  return best;
+}
+
+const BRIDGE_1_POS = riverIntersectionForX(0);   // N-S Central Ave bridge (~x=0, z=39)
+const BRIDGE_2_POS = riverIntersectionForZ(0);   // E-W Innovation Ave bridge (~x=68, z=0)
+
+// 5 Hero Landmarks at the heart of the CBD
+const LANDMARK_DEFS = [
+  {
+    id: 'finance',
+    name: '星瀚金融中心',
+    en: 'Xinghan Finance Center',
+    type: '总部经济 · 超高层地标',
+    x: 11, z: -11, clearR: 9.2,
+    heightUnits: 42, meters: 520, floors: 108,
+    occupancy: '96.8%', energy: '4,820 kWh', crowd: 18640,
+    colorIdx: 0,
+  },
+  {
+    id: 'tower',
+    name: '智联云塔',
+    en: 'Zhilian Cloud Tower',
+    type: '城市算力与通信中枢',
+    x: -13, z: -14, clearR: 8.4,
+    heightUnits: 37, meters: 468, floors: 92,
+    occupancy: '98.1%', energy: '5,310 kWh', crowd: 12450,
+    colorIdx: 1,
+  },
+  {
+    id: 'tech',
+    name: '未来科创总部',
+    en: 'Future Innovation HQ',
+    type: '人工智能双子研发园',
+    x: 36, z: -14, clearR: 9.8,
+    heightUnits: 31, meters: 340, floors: 74,
+    occupancy: '94.5%', energy: '3,960 kWh', crowd: 15280,
+    colorIdx: 2,
+  },
+  {
+    id: 'theater',
+    name: '滨江大剧院',
+    en: 'Riverside Grand Theater',
+    type: '滨水文化演艺地标',
+    x: 14, z: 14, clearR: 9.5,
+    heightUnits: 12.5, meters: 118, floors: 9,
+    occupancy: '91.2%', energy: '1,840 kWh', crowd: 9620,
+    colorIdx: 3,
+  },
+  {
+    id: 'hub',
+    name: '中央交通枢纽',
+    en: 'Central Transit Hub',
+    type: '空铁轨交立体枢纽',
+    x: -36, z: -14, clearR: 10.0,
+    heightUnits: 11.5, meters: 96, floors: 6,
+    occupancy: '99.4%', energy: '6,150 kWh', crowd: 46890,
+    colorIdx: 0,
+  },
+];
+
+/* =============================================================================
+ * 6. SKY, GROUND, GRID, PARKS, RIVER & BRIDGES
+ * ===========================================================================*/
+let bgTexture = null;
+function updateSkyBackground() {
+  bgTexture?.dispose();
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const g = c.getContext('2d');
+  const [g0, g1] = THEME.backgroundGradient || [THEME.background, THEME.background];
+  const grd = g.createRadialGradient(256, 175, 25, 256, 256, 390);
+  grd.addColorStop(0, g0);
+  grd.addColorStop(1, g1);
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 512, 512);
+  bgTexture = new THREE.CanvasTexture(c);
+  bgTexture.colorSpace = THREE.SRGBColorSpace;
+  scene.background = bgTexture;
+}
+
+function makeDotTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.32, 'rgba(255,255,255,.55)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const dotTex = makeDotTexture();
+
+// Starfield (hidden in light theme)
+const starCount = 1800;
+const starPos = new Float32Array(starCount * 3);
+for (let i = 0; i < starCount; i++) {
+  const u = rnd() * 2 - 1;
+  const th = rnd() * Math.PI * 2;
+  const r = 420 + rnd() * 480;
+  const s = Math.sqrt(Math.max(0, 1 - u * u));
+  starPos.set([r * s * Math.cos(th), Math.abs(r * u) * 0.72 + 25, r * s * Math.sin(th)], i * 3);
+}
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const starMat = new THREE.PointsMaterial({
+  size: 2.2, map: dotTex, color: '#9fd8ff', transparent: true, opacity: 0.78,
+  depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+});
+const starField = new THREE.Points(starGeo, starMat);
+scene.add(starField);
+
+// Base Ground Platform
+const groundMat = new THREE.MeshStandardMaterial({ color: '#040e21', roughness: 0.85, metalness: 0.15 });
+const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(540, 540).rotateX(-Math.PI / 2), groundMat);
+groundMesh.position.y = -0.02;
+scene.add(groundMesh);
+
+// Metal-safe anti-aliased holographic ground grid
+const gridUniforms = {
+  uTime: SHARED_U.time,
+  uColor: { value: new THREE.Color('#3fd0ff') },
+  uScan: SHARED_U.scanColor,
+  uScanIntensity: SHARED_U.scanIntensity,
+  uAlpha: { value: 0.24 },
+};
+const gridMat = new THREE.ShaderMaterial({
+  uniforms: gridUniforms,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `
+    varying vec3 vW;
+    uniform vec3 uColor, uScan;
+    uniform float uTime, uAlpha, uScanIntensity;
+    float gridLine(vec2 p, float stepSize) {
+      vec2 q = p / stepSize;
+      vec2 fw = max(fwidth(q), vec2(1e-4));
+      vec2 g = abs(fract(q - 0.5) - 0.5) / fw;
+      return 1.0 - min(min(g.x, g.y), 1.0);
+    }
+    void main() {
+      float d = length(vW.xz);
+      float fine = gridLine(vW.xz, 6.5) * 0.35;
+      float major = gridLine(vW.xz, 26.0) * 0.9;
+      float g = fine + major;
+      float fade = 1.0 - smoothstep(65.0, 215.0, d);
+      float sr = mod(uTime * 28.0, 118.0);
+      float dr = (length(vW.xz - vec2(4.0, -8.0)) - sr) / 2.6;
+      float pulse = exp(-dr * dr) * uScanIntensity * (1.0 - smoothstep(80.0, 118.0, d));
+      vec3 col = uColor * g + uScan * pulse * 0.65;
+      float a = (g * uAlpha + pulse * 0.22) * fade;
+      gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+      #include <colorspace_fragment>
+    }
+  `,
+});
+const gridFloor = new THREE.Mesh(new THREE.PlaneGeometry(460, 460).rotateX(-Math.PI / 2), gridMat);
+gridFloor.position.y = 0.015;
+gridFloor.renderOrder = 1;
+scene.add(gridFloor);
+
+// ---- Winding River Ribbon, Embankment Walls & Illuminated Waterfront Promenade ----
+const waterUniforms = {
+  uTime: SHARED_U.time,
+  uDeep: { value: new THREE.Color('#031c3d') },
+  uShallow: { value: new THREE.Color('#0e669c') },
+  uGlow: { value: new THREE.Color('#29d2ff') },
+  uLightMode: { value: 0.0 },
+};
+
+function buildRiverSystem() {
+  const grp = new THREE.Group();
+  const n = riverSamples.length;
+  const wPos = [], wUv = [], wIdx = [];
+  const bankL = [], bankR = [];
+  const promL = [], promR = [];
+  let arcLen = 0;
+
+  for (let i = 0; i < n; i++) {
+    const p = riverSamples[i];
+    const prev = riverSamples[Math.max(0, i - 1)];
+    const next = riverSamples[Math.min(n - 1, i + 1)];
+    if (i > 0) arcLen += Math.hypot(p.x - prev.x, p.z - prev.z);
+    let tx = next.x - prev.x, tz = next.z - prev.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    const nx = -tz, nz = tx; // perpendicular to river direction
+
+    const hw = RIVER_HALF_W + 0.4;
+    const lx = p.x + nx * hw, lz = p.z + nz * hw;
+    const rx = p.x - nx * hw, rz = p.z - nz * hw;
+    wPos.push(lx, 0.06, lz, rx, 0.06, rz);
+    wUv.push(arcLen * 0.06, 0, arcLen * 0.06, 1);
+
+    bankL.push([p.x + nx * RIVER_HALF_W, p.z + nz * RIVER_HALF_W]);
+    bankR.push([p.x - nx * RIVER_HALF_W, p.z - nz * RIVER_HALF_W]);
+    promL.push([p.x + nx * (RIVER_HALF_W + 1.8), p.z + nz * (RIVER_HALF_W + 1.8)]);
+    promR.push([p.x - nx * (RIVER_HALF_W + 1.8), p.z - nz * (RIVER_HALF_W + 1.8)]);
+
+    if (i > 0) {
+      const a = (i - 1) * 2;
+      wIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+
+  const wGeo = new THREE.BufferGeometry();
+  wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
+  wGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
+  wGeo.setIndex(wIdx);
+
+  const wMat = new THREE.ShaderMaterial({
+    uniforms: waterUniforms,
+    transparent: false,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `
+      uniform float uTime, uLightMode;
+      uniform vec3 uDeep, uShallow, uGlow;
+      varying vec2 vUv; varying vec3 vW;
+      float wave2(vec2 p) { return sin(p.x) * cos(p.y); }
+      void main() {
+        vec2 p = vec2(vUv.x * 2.2 - uTime * 0.55, vUv.y * 5.2);
+        float w1 = wave2(p * 1.4 + vec2(uTime * 0.35, 0.0));
+        float w2 = wave2(p * 3.1 - vec2(uTime * 0.7, uTime * 0.25)) * 0.5;
+        float w3 = wave2(p * 6.4 + vec2(uTime * 1.1, -uTime * 0.4)) * 0.25;
+        float w = (w1 + w2 + w3) * 0.5 + 0.5;
+
+        // Bank proximity glow / shoreline foam (calibrated so water stays rich & dark-reflective under bloom)
+        float edge = max(smoothstep(0.14, 0.0, vUv.y), smoothstep(0.86, 1.0, vUv.y));
+        float shimmer = smoothstep(0.76, 0.99, w);
+        vec3 col = mix(uDeep, uShallow, 0.25 + 0.45 * w + edge * 0.22);
+        col += uGlow * (shimmer * mix(0.22, 0.16, uLightMode) + edge * mix(0.28, 0.18, uLightMode));
+
+        // Subtle urban reflection band near CBD core
+        float cbdRef = exp(-dot(vW.xz - vec2(14.0, 26.0), vW.xz - vec2(14.0, 26.0)) / 1800.0);
+        col += uGlow * cbdRef * (0.09 + 0.11 * shimmer) * (1.0 - uLightMode * 0.65);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const waterMesh = new THREE.Mesh(wGeo, wMat);
+  waterMesh.renderOrder = 1;
+  grp.add(waterMesh);
+
+  // Embankment glowing rail lines + concrete coping strips along both riverbanks
+  const railMat = new THREE.MeshBasicMaterial({ color: '#3fd0ff' });
+  const quayMat = new THREE.MeshStandardMaterial({ color: '#10294a', roughness: 0.7, metalness: 0.25 });
+  const makeStrip = (pts, halfW, y, mat) => {
+    const pos = [], idx = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+      let tx = next[0] - prev[0], tz = next[1] - prev[1];
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl; tz /= tl;
+      const nx = -tz * halfW, nz = tx * halfW;
+      pos.push(p[0] - nx, y, p[1] - nz, p[0] + nx, y, p[1] + nz);
+      if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, mat);
+  };
+
+  grp.add(makeStrip(bankL, 0.75, 0.16, quayMat));
+  grp.add(makeStrip(bankR, 0.75, 0.16, quayMat));
+  grp.add(makeStrip(bankL, 0.14, 0.28, railMat));
+  grp.add(makeStrip(bankR, 0.14, 0.28, railMat));
+
+  // Green waterfront park strips flanking both banks
+  const parkMat = new THREE.MeshStandardMaterial({ color: '#08333a', roughness: 0.9, metalness: 0.05 });
+  grp.add(makeStrip(promL, 1.5, 0.035, parkMat));
+  grp.add(makeStrip(promR, 1.5, 0.035, parkMat));
+
+  scene.add(grp);
+  return { group: grp, railMat, quayMat, parkMat, bankL, bankR };
+}
+const riverSys = buildRiverSystem();
+
+// ---- Road Network Asphalt & Bridges ----
+const roadMat = new THREE.MeshStandardMaterial({ color: '#071730', roughness: 0.82, metalness: 0.12 });
+const bridgePylonMat = new THREE.MeshStandardMaterial({ color: '#1b4978', roughness: 0.45, metalness: 0.55 });
+const bridgeAccentMat = new THREE.MeshBasicMaterial({ color: '#00ffd5' });
+const cableMat = new THREE.LineBasicMaterial({ color: '#5ce1ff', transparent: true, opacity: 0.52 });
+
+const AVENUES_X = [-52, -26, 0, 26, 52, 78];
+const AVENUES_Z = [-52, -26, 0, 26, 52];
+
+function buildRoadRibbon(pts, halfW, mat) {
+  const pos = [], idx = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+    let tx = next[0] - prev[0], tz = next[1] - prev[1];
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    const nx = -tz * halfW, nz = tx * halfW;
+    const py = p[2] ?? 0.055;
+    pos.push(p[0] - nx, py, p[1] - nz, p[0] + nx, py, p[1] + nz);
+    if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
+}
+
+function buildCableBridge(cx, cz, alongX, span = 28) {
+  const grp = new THREE.Group();
+  grp.position.set(cx, 0, cz);
+  if (alongX) grp.rotation.y = Math.PI / 2;
+
+  // Arched bridge deck segments (along local Z)
+  const segs = 28;
+  const deckPts = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const z = (t - 0.5) * span;
+    const y = 0.07 + Math.sin(t * Math.PI) * 2.15;
+    deckPts.push([0, z, y]);
+  }
+  grp.add(buildRoadRibbon(deckPts, 2.75, roadMat));
+
+  // Glowing side guardrails along arch
+  for (const side of [-2.65, 2.65]) {
+    const railPts = deckPts.map(([_, z, y]) => [side, z, y + 0.25]);
+    grp.add(buildRoadRibbon(railPts, 0.1, bridgeAccentMat));
+  }
+
+  // Twin sleek A-frame pylons + stay cables
+  const pylonH = 14.5;
+  const pylonZs = [-span * 0.24, span * 0.24];
+  const cableVerts = [];
+  for (const pz of pylonZs) {
+    for (const sx of [-2.7, 2.7]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.48, pylonH, 0.65), bridgePylonMat);
+      col.position.set(sx * 0.85, pylonH * 0.5, pz);
+      col.rotation.z = sx > 0 ? 0.08 : -0.08;
+      grp.add(col);
+    }
+    const crossTop = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.55, 0.65), bridgePylonMat);
+    crossTop.position.set(0, pylonH - 1.1, pz);
+    grp.add(crossTop);
+    const crownGlow = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.24, 0.72), bridgeAccentMat);
+    crownGlow.position.set(0, pylonH - 0.35, pz);
+    grp.add(crownGlow);
+
+    // Stay cables fanning down to deck edges
+    for (let k = 1; k <= 5; k++) {
+      const dz = k * (span * 0.048);
+      for (const dir of [-1, 1]) {
+        const tz = pz + dir * dz;
+        const tDeck = Math.max(0, Math.min(1, tz / span + 0.5));
+        const ty = 0.2 + Math.sin(tDeck * Math.PI) * 2.15;
+        const anchorY = pylonH - 1.2 - k * 0.75;
+        for (const sx of [-2.4, 2.4]) {
+          cableVerts.push(sx * 0.72, anchorY, pz, sx, ty, tz);
+        }
+      }
+    }
+  }
+  const cGeo = new THREE.BufferGeometry();
+  cGeo.setAttribute('position', new THREE.Float32BufferAttribute(cableVerts, 3));
+  grp.add(new THREE.LineSegments(cGeo, cableMat));
+
+  scene.add(grp);
+  return grp;
+}
+
+const roadGroup = new THREE.Group();
+scene.add(roadGroup);
+
+const flowLinesPrimary = [];
+const flowLinesSecondary = [];
+
+function sampleAvenuePolylines() {
+  // Build clipped land segments for avenues + bridged continuous polylines for x=0 and z=0
+  const buildAxis = (isNS, coord) => {
+    const isBridge = (isNS && coord === 0) || (!isNS && coord === 0);
+    const bridgeCenter = isNS ? BRIDGE_1_POS.z : BRIDGE_2_POS.x;
+    const bridgeSpan = 30;
+    const minC = -98, maxC = 98, step = 2.5;
+    const halfW = Math.abs(coord) <= 26 ? 2.5 : 1.9;
+    let curSeg = [];
+
+    const flushSeg = () => {
+      if (curSeg.length >= 2) {
+        roadGroup.add(buildRoadRibbon(curSeg, halfW, roadMat));
+        // Add opposing road-flow lanes along major avenues
+        if (Math.abs(coord) <= 52) {
+          const laneOff = Math.abs(coord) <= 26 ? 0.95 : 0.65;
+          const fwd = curSeg.map(([x, z, y]) => isNS ? [x + laneOff, z, y + 0.09] : [x, z + laneOff, y + 0.09]);
+          const rev = [...curSeg].reverse().map(([x, z, y]) => isNS ? [x - laneOff, z, y + 0.09] : [x, z - laneOff, y + 0.09]);
+          flowLinesPrimary.push(fwd);
+          flowLinesSecondary.push(rev);
+        }
+      }
+      curSeg = [];
+    };
+
+    for (let v = minC; v <= maxC + 0.01; v += step) {
+      const x = isNS ? coord : v;
+      const z = isNS ? v : coord;
+      const dRiv = distToRiver(x, z);
+      const inPlaza = Math.hypot(x - PLAZA_CENTER.x, z - PLAZA_CENTER.z) < PLAZA_RADIUS * 0.72;
+      if (inPlaza) { flushSeg(); continue; }
+
+      if (dRiv < RIVER_HALF_W + 1.0) {
+        if (isBridge) {
+          const t = Math.max(0, Math.min(1, (v - (bridgeCenter - bridgeSpan * 0.5)) / bridgeSpan));
+          const y = 0.08 + Math.sin(t * Math.PI) * 2.15;
+          curSeg.push([x, z, y]);
+        } else {
+          flushSeg();
+        }
+      } else {
+        let y = 0.055;
+        if (isBridge && Math.abs(v - bridgeCenter) < bridgeSpan * 0.5) {
+          const t = Math.max(0, Math.min(1, (v - (bridgeCenter - bridgeSpan * 0.5)) / bridgeSpan));
+          y = 0.07 + Math.sin(t * Math.PI) * 2.15;
+        }
+        curSeg.push([x, z, y]);
+      }
+    }
+    flushSeg();
+  };
+
+  AVENUES_X.forEach(x => buildAxis(true, x));
+  AVENUES_Z.forEach(z => buildAxis(false, z));
+
+  // Curved Riverside North Boulevard hugging the north riverbank
+  const northBlvd = [];
+  const northLaneA = [], northLaneB = [];
+  for (let i = 6; i < riverSamples.length - 6; i += 2) {
+    const p = riverSamples[i];
+    const prev = riverSamples[i - 1], next = riverSamples[i + 1];
+    let tx = next.x - prev.x, tz = next.z - prev.z;
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    const nx = -tz, nz = tx;
+    // Check which normal points toward CBD center (0, -10)
+    const sign = ((p.x + nx * 5) * (p.x + nx * 5) + (p.z + nz * 5 + 10) * (p.z + nz * 5 + 10)) <
+                 ((p.x - nx * 5) * (p.x - nx * 5) + (p.z - nz * 5 + 10) * (p.z - nz * 5 + 10)) ? 1 : -1;
+    const bx = p.x + sign * nx * (RIVER_HALF_W + 3.4);
+    const bz = p.z + sign * nz * (RIVER_HALF_W + 3.4);
+    if (Math.abs(bx) < 104 && Math.abs(bz) < 92) {
+      northBlvd.push([bx, bz, 0.065]);
+      northLaneA.push([bx + sign * nx * 0.85, bz + sign * nz * 0.85, 0.16]);
+      northLaneB.push([bx - sign * nx * 0.85, bz - sign * nz * 0.85, 0.16]);
+    }
+  }
+  if (northBlvd.length > 2) {
+    roadGroup.add(buildRoadRibbon(northBlvd, 2.2, roadMat));
+    flowLinesPrimary.push(northLaneA);
+    flowLinesSecondary.push([...northLaneB].reverse());
+  }
+}
+sampleAvenuePolylines();
+buildCableBridge(0, BRIDGE_1_POS.z, false, 30);
+buildCableBridge(BRIDGE_2_POS.x, 0, true, 30);
+
+// ---- Road Flow Light Trails (bi-directional) ----
+const roadFlowA = createRoadFlow(THREE, flowLinesPrimary, {
+  width: 0.88, y: 0.17, color: '#00e5ff', headColor: '#ffffff', speed: 21, dashLen: 17, gapLen: 30,
+});
+const roadFlowB = createRoadFlow(THREE, flowLinesSecondary, {
+  width: 0.72, y: 0.17, color: '#ffbe3d', headColor: '#fff8db', speed: 16, dashLen: 14, gapLen: 34,
+});
+scene.add(roadFlowA.mesh, roadFlowB.mesh);
+
+/* =============================================================================
+ * 7. COMMAND CENTER PLAZA, RADAR SECTOR & ELECTRONIC FENCE LIGHT WALL
+ * ===========================================================================*/
+const plazaGroup = new THREE.Group();
+plazaGroup.position.set(PLAZA_CENTER.x, 0, PLAZA_CENTER.z);
+const plazaBaseMat = new THREE.MeshStandardMaterial({ color: '#081e3a', roughness: 0.65, metalness: 0.35 });
+const plazaTrimMat = new THREE.MeshBasicMaterial({ color: '#00ffd5', transparent: true, opacity: 0.85 });
+
+const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(PLAZA_RADIUS, PLAZA_RADIUS + 0.6, 0.24, 48), plazaBaseMat);
+plazaDisc.position.y = 0.12;
+const plazaOuterRing = new THREE.Mesh(new THREE.RingGeometry(PLAZA_RADIUS - 0.35, PLAZA_RADIUS + 0.05, 64).rotateX(-Math.PI / 2), plazaTrimMat);
+plazaOuterRing.position.y = 0.26;
+
+// Sleek Central Radar Beacon Pylon at Command Plaza center
+const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.55, 1.2, 16), bridgePylonMat);
+beaconBase.position.y = 0.7;
+const beaconSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.36, 5.2, 12), bridgePylonMat);
+beaconSpire.position.y = 3.6;
+const beaconOrb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), plazaTrimMat);
+beaconOrb.position.y = 6.35;
+plazaGroup.add(plazaDisc, plazaOuterRing, beaconBase, beaconSpire, beaconOrb);
+scene.add(plazaGroup);
+
+// Radar Scan Sector
+const radarSector = createRadarSector(THREE, {
+  radius: 15.2, y: 0.3, color: '#00ffd5', speed: 0.45, opacity: 0.68,
+});
+radarSector.mesh.position.set(PLAZA_CENTER.x, 0.3, PLAZA_CENTER.z);
+scene.add(radarSector.mesh);
+
+// Electronic Fence / Perimeter Light Wall enclosing CBD Core
+const FENCE_POINTS = [
+  [-48, -36], [46, -36], [52, -26], [50, -3],
+  [36, 15], [14, 24], [-22, 27], [-48, 25], [-52, 14], [-52, -26],
+];
+const lightWall = createLightWall(THREE, FENCE_POINTS, {
+  height: 7.4, baseY: 0.1, closed: true, color: '#00ffd5', accent: '#00e5ff', opacity: 0.56, speed: 0.62,
+});
+scene.add(lightWall.mesh);
+
+// Corner anchor pylons at Electronic Fence vertices
+const fencePostsGroup = new THREE.Group();
+const fencePostGeo = new THREE.CylinderGeometry(0.24, 0.34, 8.2, 8);
+const fencePostMat = new THREE.MeshBasicMaterial({ color: '#00ffd5', transparent: true, opacity: 0.85 });
+for (const [fx, fz] of FENCE_POINTS) {
+  const post = new THREE.Mesh(fencePostGeo, fencePostMat);
+  post.position.set(fx, 4.15, fz);
+  fencePostsGroup.add(post);
+}
+scene.add(fencePostsGroup);
+
+/* =============================================================================
+ * 8. PROCEDURAL CITY BUILDINGS (~320 InstancedMesh + Setbacks + Spires)
+ * ===========================================================================*/
+const buildingSpecs = [];
+const setbackSpecs = [];
+const spireSpecs = [];
+
+function isBlockedLocation(x, z, halfFootprint) {
+  // Check river & waterfront promenade
+  if (distToRiver(x, z) < RIVER_HALF_W + 4.8 + halfFootprint) return true;
+  // Check Command Center Plaza
+  if (Math.hypot(x - PLAZA_CENTER.x, z - PLAZA_CENTER.z) < PLAZA_RADIUS + 1.8 + halfFootprint) return true;
+  // Check avenues
+  for (const ax of AVENUES_X) {
+    const clear = Math.abs(ax) <= 26 ? 3.5 : 2.7;
+    if (Math.abs(x - ax) < clear + halfFootprint) return true;
+  }
+  for (const az of AVENUES_Z) {
+    const clear = Math.abs(az) <= 26 ? 3.5 : 2.7;
+    if (Math.abs(z - az) < clear + halfFootprint) return true;
+  }
+  // Check 5 hero landmarks
+  for (const lm of LANDMARK_DEFS) {
+    if (Math.hypot(x - lm.x, z - lm.z) < lm.clearR + halfFootprint) return true;
+  }
+  return false;
+}
+
+function generateProceduralCity() {
+  // Urban parcels between avenues across [-96, 100] x [-84, 86] (~325 buildings)
+  const xBands = [[-96, -55], [-49, -29.5], [-22.5, -3.5], [3.5, 22.5], [29.5, 48.5], [55, 74.5], [81, 100]];
+  const zBands = [[-84, -55], [-49, -29.5], [-22.5, -3.5], [3.5, 22.5], [29.5, 48.5], [55, 86]];
+
+  for (const [x0, x1] of xBands) {
+    for (const [z0, z1] of zBands) {
+      const bw = x1 - x0, bd = z1 - z0;
+      const cols = Math.max(2, Math.round(bw / 5.7));
+      const rows = Math.max(2, Math.round(bd / 5.7));
+      const cellW = bw / cols, cellD = bd / rows;
+
+      for (let ci = 0; ci < cols; ci++) {
+        for (let ri = 0; ri < rows; ri++) {
+          // Leave occasional open courtyards (~7%) so the city breathes naturally
+          if (rnd() < 0.07) continue;
+
+          const cx = x0 + (ci + 0.5) * cellW + (rnd() - 0.5) * cellW * 0.22;
+          const cz = z0 + (ri + 0.5) * cellD + (rnd() - 0.5) * cellD * 0.22;
+          const w = Math.min(cellW * (0.58 + rnd() * 0.25), 5.3);
+          const d = Math.min(cellD * (0.58 + rnd() * 0.25), 5.3);
+          const halfF = Math.max(w, d) * 0.54;
+
+          if (isBlockedLocation(cx, cz, halfF)) continue;
+
+          // Distance from CBD crown center (6, -12)
+          const distCore = Math.hypot(cx - 6, cz + 12);
+          const coreWeight = Math.exp(-(distCore * distCore) / (58 * 58));
+
+          // South-bank waterfront cluster boost
+          const southBankBoost = (cz > 46 && cx > -40 && cx < 65 && distToRiver(cx, cz) < 26) ? 0.35 : 0;
+
+          let h;
+          if (coreWeight > 0.52) {
+            h = 10 + (0.35 + rnd() * 0.85) * 18.5 * (0.65 + coreWeight * 0.55);
+          } else if (coreWeight > 0.2) {
+            h = 6 + rnd() * 14.5 * (0.5 + coreWeight);
+          } else {
+            h = 3.6 + rnd() * (8.5 + southBankBoost * 16);
+          }
+          // Cap procedural height cleanly below hero skyscrapers
+          h = Math.min(h, 29.5);
+
+          const delay = Math.min(0.46, (distCore / 130) * 0.42 + rnd() * 0.07);
+          const tone = rnd();
+          const spec = { x: cx, z: cz, w, d, h, baseY: 0, rotY: 0, delay, tone };
+          buildingSpecs.push(spec);
+
+          // Stepped upper architectural setback on taller towers
+          if (h > 10.5 && rnd() < 0.68) {
+            const topH = 1.6 + rnd() * 4.4;
+            setbackSpecs.push({
+              x: cx, z: cz, w: w * (0.56 + rnd() * 0.16), d: d * (0.56 + rnd() * 0.16),
+              h: topH, baseY: h, rotY: 0, delay, tone: Math.min(1, tone + 0.15),
+            });
+            // Crown rooftop trim or spire on prominent towers
+            if (h > 15.5 && rnd() < 0.62) {
+              const isSpire = rnd() < 0.48;
+              spireSpecs.push({
+                x: cx, z: cz,
+                w: isSpire ? 0.22 : w * 0.52,
+                d: isSpire ? 0.22 : d * 0.52,
+                h: isSpire ? (2.2 + rnd() * 3.8) : 0.38,
+                baseY: h + topH, rotY: 0, delay,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+}
+generateProceduralCity();
+
+// Unit-height box with bottom pivot at y = 0
+const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+
+const cityBuildingMat = new THREE.MeshStandardMaterial({
+  color: '#ffffff', // modulated via per-instance colors!
+  roughness: 0.48,
+  metalness: 0.36,
+});
+patchBuildingShader(THREE, cityBuildingMat, SHARED_U);
+
+const mainBuildingsMesh = new THREE.InstancedMesh(unitBoxGeo, cityBuildingMat, buildingSpecs.length);
+const setbackBuildingsMesh = new THREE.InstancedMesh(unitBoxGeo, cityBuildingMat, setbackSpecs.length);
+
+const spireMat = new THREE.MeshBasicMaterial({ color: '#3fd0ff' });
+const spiresMesh = new THREE.InstancedMesh(unitBoxGeo, spireMat, spireSpecs.length);
+
+scene.add(mainBuildingsMesh, setbackBuildingsMesh, spiresMesh);
+
+function updateBuildingInstanceColors() {
+  const light = isLightTheme();
+  const cLow = new THREE.Color(THEME.city.bldgLow);
+  const cMid = new THREE.Color(THEME.city.bldgMid);
+  const cHi = new THREE.Color(THEME.city.bldgHi);
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < buildingSpecs.length; i++) {
+    const sp = buildingSpecs[i];
+    const ht = Math.min(1, sp.h / 28);
+    tmp.copy(cLow).lerp(cMid, 0.35 + sp.tone * 0.45).lerp(cHi, ht * (light ? 0.55 : 0.45));
+    mainBuildingsMesh.setColorAt(i, tmp);
+  }
+  mainBuildingsMesh.instanceColor.needsUpdate = true;
+
+  for (let i = 0; i < setbackSpecs.length; i++) {
+    const sp = setbackSpecs[i];
+    tmp.copy(cMid).lerp(cHi, 0.35 + sp.tone * 0.35);
+    setbackBuildingsMesh.setColorAt(i, tmp);
+  }
+  setbackBuildingsMesh.instanceColor.needsUpdate = true;
+}
+
+/* =============================================================================
+ * 9. 5 HERO LANDMARK SKYSCRAPERS (Interactive Raycast + Crown Rings + Labels)
+ * ===========================================================================*/
+const heroTowerMat = new THREE.MeshStandardMaterial({
+  color: '#18548c',
+  roughness: 0.28,
+  metalness: 0.58,
+});
+patchBuildingShader(THREE, heroTowerMat, SHARED_U);
+
+const heroAccentMats = [];
+const heroRingMeshes = [];
+const heroLandmarks = [];
+const pickMeshes = [];
+
+function createHeroLandmarks() {
+  LANDMARK_DEFS.forEach((def, idx) => {
+    const grp = new THREE.Group();
+    grp.position.set(def.x, 0, def.z);
+    const delay = 0.04 + idx * 0.045;
+
+    const accentMat = new THREE.MeshBasicMaterial({ color: THEME.accent[def.colorIdx % THEME.accent.length] });
+    heroAccentMats.push({ mat: accentMat, colorIdx: def.colorIdx });
+
+    const bodyMat = heroTowerMat.clone();
+    patchBuildingShader(THREE, bodyMat, SHARED_U);
+
+    // Subtle glowing selection halo ring on ground around landmark
+    const selRingMat = new THREE.MeshBasicMaterial({
+      color: THEME.highlight, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const selRing = new THREE.Mesh(new THREE.RingGeometry(def.clearR * 0.62, def.clearR * 0.72, 48).rotateX(-Math.PI / 2), selRingMat);
+    selRing.position.y = 0.14;
+    grp.add(selRing);
+
+    const addPart = (mesh, interactive = true) => {
+      grp.add(mesh);
+      if (interactive) {
+        mesh.userData.landmarkId = def.id;
+        pickMeshes.push(mesh);
+      }
+      return mesh;
+    };
+
+    if (def.id === 'finance') {
+      // 星瀚金融中心 — Supertall 3-tier chamfered tower + glowing crown rings + spire
+      const podium = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.1, 4.8, 8), bodyMat);
+      podium.position.y = 2.4;
+      const t1 = new THREE.Mesh(new THREE.CylinderGeometry(4.1, 4.8, 20, 8), bodyMat);
+      t1.position.y = 14.8;
+      const t2 = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.9, 12.5, 8), bodyMat);
+      t2.position.y = 30.8;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.9, 5.4, 8), bodyMat);
+      crown.position.y = 39.4;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, 6.2, 8), accentMat);
+      spire.position.y = 44.8;
+
+      // Vertical luminous corner fins
+      for (let a = 0; a < 4; a++) {
+        const ang = (a * Math.PI) / 2 + Math.PI / 4;
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 35.5, 0.22), accentMat);
+        fin.position.set(Math.cos(ang) * 3.78, 20.2, Math.sin(ang) * 3.78);
+        grp.add(fin);
+      }
+      // Twin glowing rooftop orbital halo rings (horizontal in XZ)
+      const r1 = new THREE.Mesh(new THREE.TorusGeometry(4.35, 0.17, 12, 48).rotateX(Math.PI / 2), accentMat);
+      r1.position.y = 36.2;
+      const r2 = new THREE.Mesh(new THREE.TorusGeometry(3.15, 0.14, 12, 48).rotateX(Math.PI / 2), accentMat);
+      r2.position.y = 40.4;
+      heroRingMeshes.push(r1, r2);
+      grp.add(r1, r2);
+      addPart(podium); addPart(t1); addPart(t2); addPart(crown); addPart(spire);
+    } else if (def.id === 'tower') {
+      // 智联云塔 — Cylindrical AI/telecom tower with observation sky-pod & rotating ring
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 5.0, 5.6, 12), bodyMat);
+      base.position.y = 2.8;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.2, 24.5, 12), bodyMat);
+      shaft.position.y = 17.8;
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 3.7, 3.0, 24), bodyMat);
+      pod.position.y = 28.2;
+      const podBand = new THREE.Mesh(new THREE.TorusGeometry(4.45, 0.2, 12, 48).rotateX(Math.PI / 2), accentMat);
+      podBand.position.y = 28.3;
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 2.1, 6.0, 12), bodyMat);
+      upper.position.y = 33.2;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.26, 6.2, 8), accentMat);
+      mast.position.y = 39.2;
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(5.45, 0.13, 10, 48).rotateX(Math.PI / 2), accentMat);
+      halo.position.y = 28.3;
+      heroRingMeshes.push(halo);
+      grp.add(podBand, halo);
+      addPart(base); addPart(shaft); addPart(pod); addPart(upper); addPart(mast);
+    } else if (def.id === 'tech') {
+      // 未来科创总部 — Twin glass towers joined by an illuminated skybridge
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.8, 7.8), bodyMat);
+      pod.position.y = 1.9;
+      const tA = new THREE.Mesh(new THREE.BoxGeometry(4.4, 28, 5.2), bodyMat);
+      tA.position.set(-3.1, 17.8, 0);
+      const tB = new THREE.Mesh(new THREE.BoxGeometry(4.2, 22.5, 5.0), bodyMat);
+      tB.position.set(3.2, 15.0, 0.4);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.4, 3.2), bodyMat);
+      bridge.position.set(0.05, 19.5, 0.2);
+      const bridgeGlow = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.32, 3.45), accentMat);
+      bridgeGlow.position.set(0.05, 18.3, 0.2);
+      const crownA = new THREE.Mesh(new THREE.BoxGeometry(4.65, 0.35, 5.45), accentMat);
+      crownA.position.set(-3.1, 31.9, 0);
+      const crownB = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.35, 5.25), accentMat);
+      crownB.position.set(3.2, 26.35, 0.4);
+      grp.add(bridgeGlow, crownA, crownB);
+      addPart(pod); addPart(tA); addPart(tB); addPart(bridge);
+    } else if (def.id === 'theater') {
+      // 滨江大剧院 — Sculptural waterfront dome shell with glowing structural ribs
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.8, 1.6, 32), bodyMat);
+      plinth.position.y = 0.8;
+      const shellGeo = new THREE.SphereGeometry(6.4, 32, 18, 0, Math.PI * 2, 0, Math.PI * 0.52);
+      shellGeo.scale(1.18, 1.32, 0.88);
+      const shell = new THREE.Mesh(shellGeo, bodyMat);
+      shell.position.y = 1.4;
+      for (let i = -2; i <= 2; i++) {
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(6.65 - Math.abs(i) * 0.55, 0.14, 10, 40, Math.PI), accentMat);
+        arch.position.set(0, 1.5, i * 1.65);
+        arch.scale.set(1.16, 1.28, 1);
+        grp.add(arch);
+      }
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(7.35, 0.14, 10, 48).rotateX(Math.PI / 2), accentMat);
+      rim.position.y = 1.65;
+      grp.add(rim);
+      addPart(plinth); addPart(shell);
+    } else {
+      // 中央交通枢纽 — Sweeping vaulted transit canopy with illuminated concourse ribs
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(13.5, 2.2, 9.5), bodyMat);
+      deck.position.y = 1.1;
+      const vaultGeo = new THREE.CylinderGeometry(4.4, 4.4, 13.2, 24, 1, false, 0, Math.PI);
+      vaultGeo.rotateZ(Math.PI / 2);
+      vaultGeo.scale(1, 1.45, 1.02);
+      const vault = new THREE.Mesh(vaultGeo, bodyMat);
+      vault.position.y = 2.1;
+      for (let i = -3; i <= 3; i++) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(4.55, 0.13, 10, 32, Math.PI), accentMat);
+        rib.rotation.y = Math.PI / 2;
+        rib.scale.set(1.03, 1.46, 1);
+        rib.position.set(i * 2.0, 2.1, 0);
+        grp.add(rib);
+      }
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.28, 0.45), accentMat);
+      ridge.position.y = 8.65;
+      grp.add(ridge);
+      addPart(deck); addPart(vault);
+    }
+
+    // Floating CSS2D landmark badge
+    const tagEl = document.createElement('div');
+    tagEl.className = 'lm-tag';
+    tagEl.innerHTML = `<i></i><span>${esc(def.name)}</span>`;
+    const labelObj = new CSS2DObject(tagEl);
+    labelObj.position.set(0, def.heightUnits + 4.8, 0);
+    grp.add(labelObj);
+
+    scene.add(grp);
+    heroLandmarks.push({
+      ...def,
+      group: grp,
+      bodyMat,
+      accentMat,
+      selRing,
+      selRingMat,
+      labelObj,
+      tagEl,
+      delay,
+      hoverK: 0,
+    });
+  });
+}
+createHeroLandmarks();
+
+/* =============================================================================
+ * 10. WEATHER SYSTEM, GROWTH CONTROLLER & RECORDER
+ * ===========================================================================*/
+const stormFlashEl = $('stormFlash');
+const WEATHER_LABELS = { clear: '晴朗', rain: '降雨', snow: '降雪', storm: '雷暴' };
+
+const weather = createWeatherSystem(THREE, scene, {
+  area: 215,
+  height: 92,
+  rainCount: 3200,
+  snowCount: 2000,
+  onFlash: (energy) => {
+    stormFlashEl.style.opacity = Math.min(0.22, energy * 0.18).toFixed(3);
+  },
+});
+
+function updateFogForThemeAndWeather() {
+  const { mode, intensity } = weather.getState();
+  const light = isLightTheme();
+  const baseFog = THEME.fog;
+
+  if (mode === 'clear') {
+    scene.fog = baseFog ? new THREE.Fog(baseFog.color, baseFog.near * 1.15, baseFog.far * 0.92) : null;
+    return;
+  }
+
+  const baseColor = new THREE.Color(baseFog ? baseFog.color : THEME.background);
+  const weatherTint = new THREE.Color(
+    mode === 'snow' ? (light ? '#e2e9f2' : '#122238')
+      : mode === 'storm' ? (light ? '#9ba9bb' : '#080e1c')
+        : (light ? '#c9d6e5' : '#071426')
+  );
+  baseColor.lerp(weatherTint, 0.35 + intensity * 0.45);
+  const near = Math.max(28, (baseFog ? baseFog.near : 110) * (1 - intensity * 0.48));
+  const far = Math.max(135, (baseFog ? baseFog.far : 340) * (1 - intensity * (mode === 'storm' ? 0.56 : 0.44)));
+  scene.fog = new THREE.Fog(baseColor, near, far);
+}
+
+// Growth Animation State
+let growthProgress = CONFIG.introAnimation ? 0 : 1;
+let growthSettled = !CONFIG.introAnimation;
+
+function applyGrowth(progress) {
+  animateBuildingGrowth(mainBuildingsMesh, buildingSpecs, progress);
+  animateBuildingGrowth(setbackBuildingsMesh, setbackSpecs, progress);
+  animateBuildingGrowth(spiresMesh, spireSpecs, progress);
+
+  const span = 0.48;
+  for (const lm of heroLandmarks) {
+    const u = Math.max(0, Math.min(1, (progress - lm.delay) / span));
+    const k = elasticRise(u);
+    lm.group.scale.y = Math.max(0.001, k);
+    lm.labelObj.visible = fxState.labels && progress > 0.62;
+  }
+}
+applyGrowth(growthProgress);
+
+function replayGrowth() {
+  growthProgress = 0;
+  growthSettled = false;
+  applyGrowth(0);
+  showToast('正在重播建筑生长动画…');
+}
+
+// Recorder (PNG capture & WebM MediaRecorder)
+function renderCurrentFrame() {
+  if (bloomPass.enabled) composer.render();
+  else renderer.render(scene, camera);
+}
+
+const recorder = createMapRecorder(renderer.domElement, {
+  filename: 'threejs-city-twin',
+  renderFrame: renderCurrentFrame,
+  onStateChange: (recording, sec) => {
+    const btn = $('btnRec');
+    btn.classList.toggle('rec', recording);
+    if (recording) {
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      btn.textContent = `⏹ 停止 ${mm}:${ss}`;
+    } else {
+      btn.textContent = '⏺ 录屏';
+    }
+  },
+});
+
+/* =============================================================================
+ * 11. THEME SWITCHING (4 Themes: tech-blue, cyberpunk, dark-elegant, minimal-light)
+ * ===========================================================================*/
+function applyCSSTheme() {
+  const root = document.documentElement.style;
+  const light = isLightTheme();
+  const toS = (hex) => { const c = new THREE.Color(hex); c.convertLinearToSRGB(); return c; };
+  const rgba = (c, a) => `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},${a})`;
+  const bg0 = toS(THEME.backgroundGradient?.[0] || THEME.background);
+
+  root.setProperty('--text', THEME.font.color);
+  root.setProperty('--accent', THEME.accent[0]);
+  root.setProperty('--border', THEME.border.color);
+  root.setProperty('--hl', THEME.highlight);
+  root.setProperty('--panel-bg', light ? 'rgba(255,255,255,.72)' : rgba(bg0, 0.56));
+  root.setProperty('--panel-line', rgba(toS(THEME.border.color), light ? 0.45 : 0.36));
+  root.setProperty('--muted', rgba(toS(THEME.font.color), light ? 0.64 : 0.66));
+  root.setProperty('--ramp', `linear-gradient(90deg,${THEME.ramp.join(',')})`);
+  root.setProperty('--font', THEME.font.family + ",'PingFang SC','Microsoft YaHei',sans-serif");
+  root.setProperty('--btn-on-text', light ? '#ffffff' : '#020b18');
+  document.body.style.background = THEME.background;
+  document.body.classList.toggle('light-ui', light);
+  $('themePill').textContent = THEME.label;
+}
+
+function buildThemeChips() {
+  $('themeChips').innerHTML = Object.entries(THEMES).map(([k, t]) =>
+    `<button class="chip ${k === themeKey ? 'on' : ''}" data-theme="${esc(k)}"><i style="background:linear-gradient(135deg,${esc(t.border.color)},${esc(t.background)})"></i><span>${esc(t.label)}</span></button>`
+  ).join('');
+}
+
+function buildLandmarkList() {
+  $('landmarkList').innerHTML = heroLandmarks.map(lm => {
+    const col = THEME.accent[lm.colorIdx % THEME.accent.length];
+    return `<li data-landmark="${esc(lm.id)}" class="${focusedLandmark === lm ? 'on' : ''}">
+      <span class="lm-dot" style="color:${esc(col)}"></span>
+      <div class="lm-info">
+        <div class="lm-name">${esc(lm.name)}</div>
+        <div class="lm-type">${esc(lm.type)}</div>
+      </div>
+      <span class="lm-h">${lm.meters}m</span>
+    </li>`;
+  }).join('');
+}
+
+function syncShaderToggles() {
+  const light = isLightTheme();
+  SHARED_U.scanIntensity.value = fxState.scan ? (light ? 0.34 : 0.92) : 0.0;
+  SHARED_U.winIntensity.value = fxState.windows ? (light ? 0.15 : 0.88) : 0.0;
+  SHARED_U.roofGlow.value = light ? 0.02 : 0.08;
+}
+
+function applyTheme(key) {
+  if (!THEMES[key]) return;
+  themeKey = key;
+  THEME = THEMES[key];
+  try { localStorage.setItem('3dmap-city-twin-theme', key); } catch (_) {}
+
+  const light = isLightTheme();
+  const c = THEME.city;
+
+  applyCSSTheme();
+  buildThemeChips();
+  buildLandmarkList();
+  updateSkyBackground();
+  updateFogForThemeAndWeather();
+
+  // Lights
+  ambientLight.color.set(THEME.lights.ambient[0]);
+  ambientLight.intensity = THEME.lights.ambient[1] * (light ? 1.15 : 1.0);
+  dirLight.color.set(THEME.lights.directional[0]);
+  dirLight.intensity = THEME.lights.directional[1] * (light ? 1.25 : 1.15);
+  hemiLight.color.set(light ? '#ffffff' : THEME.border.color);
+  hemiLight.groundColor.set(light ? '#b8c6d9' : THEME.background);
+  hemiLight.intensity = light ? 0.72 : 0.42;
+  rimLight.color.set(THEME.border.glow || THEME.highlight);
+  rimLight.intensity = light ? 0 : 340;
+
+  // Bloom (bypass composer cleanly on minimal-light!)
+  const bp = THEME.postfx?.bloom;
+  bloomPass.enabled = !!bp && !light;
+  if (bp && !light) {
+    bloomPass.strength = bp.strength * c.bloomScale;
+    bloomPass.radius = bp.radius;
+    bloomPass.threshold = c.bloomThreshold;
+  }
+
+  // Stars & Ground & Grid
+  starField.visible = !light;
+  starMat.color.set(THEME.border.color);
+  groundMat.color.set(c.ground);
+  gridUniforms.uColor.value.set(THEME.border.color);
+  gridUniforms.uAlpha.value = light ? 0.26 : 0.22;
+  gridMat.blending = light ? THREE.NormalBlending : THREE.AdditiveBlending;
+  gridMat.needsUpdate = true;
+
+  // Water & Embankments & Parks
+  waterUniforms.uDeep.value.set(c.waterDeep);
+  waterUniforms.uShallow.value.set(c.waterShallow);
+  waterUniforms.uGlow.value.set(c.waterGlow);
+  waterUniforms.uLightMode.value = light ? 1.0 : 0.0;
+  riverSys.railMat.color.set(THEME.border.color);
+  riverSys.quayMat.color.set(light ? '#cbd5e1' : THEME.land.side);
+  riverSys.parkMat.color.set(c.park);
+
+  // Roads & Bridges
+  roadMat.color.set(c.asphalt);
+  bridgePylonMat.color.set(light ? '#94a3b8' : THEME.land.top);
+  bridgeAccentMat.color.set(THEME.highlight);
+  cableMat.color.set(THEME.border.color);
+  cableMat.opacity = light ? 0.45 : 0.55;
+
+  roadFlowA.setColor(c.roadA, light ? '#ffffff' : '#ffffff');
+  roadFlowB.setColor(c.roadB, light ? '#ffffff' : '#fff8e0');
+  roadFlowA.setLightMode(light);
+  roadFlowB.setLightMode(light);
+
+  // Plaza, Radar & Electronic Fence
+  plazaBaseMat.color.set(light ? '#dbe4f0' : THEME.land.side);
+  plazaTrimMat.color.set(THEME.highlight);
+  radarSector.setColor(THEME.highlight);
+  radarSector.setLightMode(light);
+
+  lightWall.setColor(THEME.highlight, THEME.accent[0]);
+  lightWall.setLightMode(light);
+  fencePostMat.color.set(THEME.highlight);
+  fencePostMat.opacity = light ? 0.65 : 0.85;
+
+  // Buildings & Landmarks
+  cityBuildingMat.metalness = light ? 0.06 : Math.max(0.28, THEME.land.metalness ?? 0.35);
+  cityBuildingMat.roughness = light ? 0.78 : Math.min(0.55, THEME.land.roughness ?? 0.48);
+  spireMat.color.set(THEME.border.color);
+  updateBuildingInstanceColors();
+
+  SHARED_U.scanColor.value.set(THEME.highlight);
+  SHARED_U.winColor.value.set(c.winPrimary);
+  SHARED_U.winColor2.value.set(c.winWarm);
+  syncShaderToggles();
+
+  heroLandmarks.forEach((lm) => {
+    lm.bodyMat.color.set(c.heroBody);
+    lm.bodyMat.metalness = light ? 0.10 : 0.48;
+    lm.bodyMat.roughness = light ? 0.62 : 0.34;
+    lm.accentMat.color.set(THEME.accent[lm.colorIdx % THEME.accent.length]);
+    lm.selRingMat.color.set(THEME.highlight);
+  });
+
+  // Weather light/dark contrast
+  weather.setLightMode(light);
+}
+
+/* =============================================================================
+ * 12. INTERACTION (Hover Tooltip, Click Focus, Camera Tween, Toolbar & Controls)
+ * ===========================================================================*/
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const mouse = { x: 0, y: 0 };
+let hoveredLandmark = null;
+let focusedLandmark = null;
+let needsPick = false;
+let downAt = null;
+const tooltipEl = $('tooltip');
+
+// Smooth camera fly tween
+let camTween = null;
+const easeInOutCubic = (k) => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+
+function flyTo(pos, target, dur = 1.35) {
+  camTween = {
+    t: 0, dur,
+    p0: camera.position.clone(), p1: pos.clone(),
+    t0: controls.target.clone(), t1: target.clone(),
+  };
+}
+
+function focusLandmark(lm) {
+  focusedLandmark = lm;
+  controls.autoRotate = false;
+  $('tgRotate').classList.remove('on');
+  const dist = Math.max(26, lm.heightUnits * 0.85 + 18);
+  const elev = Math.max(18, lm.heightUnits * 0.62 + 12);
+  const offset = new THREE.Vector3(-dist * 0.72, elev, dist * 0.82);
+  const target = new THREE.Vector3(lm.x, lm.heightUnits * 0.42, lm.z);
+  flyTo(target.clone().add(offset), target, 1.3);
+  buildLandmarkList();
+  heroLandmarks.forEach(item => item.tagEl.classList.toggle('active', item === lm));
+}
+
+function resetCamera() {
+  focusedLandmark = null;
+  flyTo(CONFIG.homePos, CONFIG.homeTarget, 1.35);
+  buildLandmarkList();
+  heroLandmarks.forEach(item => item.tagEl.classList.remove('active'));
+}
+
+function showTooltip(lm, x, y) {
+  if (tooltipEl.dataset.id !== lm.id) {
+    tooltipEl.dataset.id = lm.id;
+    tooltipEl.innerHTML = `
+      <div class="tt-name">${esc(lm.name)}</div>
+      <div class="tt-sub">${esc(lm.en)} · ${esc(lm.type)}</div>
+      <div class="tt-row"><span>建筑高度</span><b>${lm.meters} 米 / ${lm.floors} 层</b></div>
+      <div class="tt-row"><span>入驻率（示例）</span><b>${esc(lm.occupancy)}</b></div>
+      <div class="tt-row"><span>实时能耗（示例）</span><b>${esc(lm.energy)}</b></div>
+      <div class="tt-row"><span>实时人流（示例）</span><b>${fmt(lm.crowd)} 人</b></div>
+      <div class="tt-hint">▸ 点击镜头聚焦该地标</div>
+    `;
+  }
+  const pad = 16;
+  const tx = Math.min(innerWidth - 245, Math.max(pad, x));
+  const ty = Math.min(innerHeight - 175, Math.max(pad, y));
+  tooltipEl.style.left = tx + 'px';
+  tooltipEl.style.top = ty + 'px';
+  tooltipEl.classList.add('show');
+}
+
+function hideTooltip() {
+  tooltipEl.classList.remove('show');
+  tooltipEl.dataset.id = '';
+}
+
+function doPick() {
+  needsPick = false;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(pickMeshes, false)[0];
+  const lm = hit ? heroLandmarks.find(item => item.id === hit.object.userData.landmarkId) : null;
+  hoveredLandmark = lm || null;
+  renderer.domElement.style.cursor = hoveredLandmark ? 'pointer' : 'grab';
+  if (hoveredLandmark) showTooltip(hoveredLandmark, mouse.x, mouse.y);
+  else hideTooltip();
+}
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  needsPick = true;
+});
+renderer.domElement.addEventListener('pointerleave', () => {
+  hoveredLandmark = null;
+  needsPick = false;
+  hideTooltip();
+});
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downAt = [e.clientX, e.clientY];
+  camTween = null;
+});
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  if (hoveredLandmark) focusLandmark(hoveredLandmark);
+});
+
+// UI Event Wiring
+$('landmarkList').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-landmark]');
+  if (!li) return;
+  const lm = heroLandmarks.find(item => item.id === li.dataset.landmark);
+  if (lm) focusLandmark(lm);
+});
+
+$('themeChips').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-theme]');
+  if (btn && btn.dataset.theme !== themeKey) applyTheme(btn.dataset.theme);
+});
+
+$('tgScan').onclick = (e) => {
+  fxState.scan = e.currentTarget.classList.toggle('on');
+  syncShaderToggles();
+};
+$('tgWindows').onclick = (e) => {
+  fxState.windows = e.currentTarget.classList.toggle('on');
+  syncShaderToggles();
+};
+$('tgRoads').onclick = (e) => {
+  fxState.roads = e.currentTarget.classList.toggle('on');
+  roadFlowA.mesh.visible = fxState.roads;
+  roadFlowB.mesh.visible = fxState.roads;
+};
+$('tgFence').onclick = (e) => {
+  fxState.fence = e.currentTarget.classList.toggle('on');
+  lightWall.mesh.visible = fxState.fence;
+  fencePostsGroup.visible = fxState.fence;
+};
+$('tgRadar').onclick = (e) => {
+  fxState.radar = e.currentTarget.classList.toggle('on');
+  radarSector.mesh.visible = fxState.radar;
+};
+$('tgLabels').onclick = (e) => {
+  fxState.labels = e.currentTarget.classList.toggle('on');
+  heroLandmarks.forEach(lm => { lm.labelObj.visible = fxState.labels && growthProgress > 0.62; });
+};
+
+function setWeatherMode(mode) {
+  weather.setType(mode);
+  $('weatherBtns').querySelectorAll('.w-btn').forEach(b => b.classList.toggle('on', b.dataset.weather === mode));
+  $('weatherPill').textContent = '天气：' + (WEATHER_LABELS[mode] || mode);
+  updateFogForThemeAndWeather();
+}
+
+$('weatherBtns').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-weather]');
+  if (b) setWeatherMode(b.dataset.weather);
+});
+$('weatherIntensity').addEventListener('input', (e) => {
+  const val = Number(e.target.value);
+  $('weatherVal').textContent = `${val}%`;
+  weather.setIntensity(val / 100);
+  updateFogForThemeAndWeather();
+});
+
+$('btnGrow').onclick = replayGrowth;
+$('tgRotate').onclick = (e) => {
+  controls.autoRotate = e.currentTarget.classList.toggle('on');
+};
+$('btnReset').onclick = resetCamera;
+
+$('btnShot').onclick = async () => {
+  try {
+    await recorder.capturePNG();
+    showToast('已保存高清 PNG 截图');
+  } catch (err) {
+    showToast('截图失败：' + err.message);
+  }
+};
+$('btnRec').onclick = () => {
+  try {
+    const started = recorder.toggleRecording();
+    showToast(started ? '开始录制 WebM 视频…' : '录制完成，正在保存 WebM 文件');
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') resetCamera();
+  else if ((e.key === 'r' || e.key === 'R') && document.activeElement === document.body) replayGrowth();
+});
+
+// KPI initialization
+$('kBuildings').innerHTML = `${fmt(buildingSpecs.length + heroLandmarks.length)}<small>栋</small>`;
+$('kLandmarks').innerHTML = `${heroLandmarks.length}<small>座</small>`;
+
+/* =============================================================================
+ * 13. MAIN ANIMATION LOOP, VISIBILITY PAUSE & RESIZE
+ * ===========================================================================*/
+let last = performance.now();
+let elapsed = CONFIG.introAnimation ? 0 : 2.6;
+let rafId = null;
+
+function loop(now) {
+  rafId = requestAnimationFrame(loop);
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.1));
+  last = now;
+  elapsed += dt;
+
+  SHARED_U.time.value = elapsed;
+
+  // Building growth choreography
+  if (!growthSettled) {
+    growthProgress = Math.min(1, growthProgress + dt / CONFIG.growthDuration);
+    applyGrowth(growthProgress);
+    if (growthProgress >= 1) growthSettled = true;
+  }
+
+  // Camera fly tween
+  if (camTween) {
+    camTween.t = Math.min(1, camTween.t + dt / camTween.dur);
+    const k = easeInOutCubic(camTween.t);
+    camera.position.lerpVectors(camTween.p0, camTween.p1, k);
+    controls.target.lerpVectors(camTween.t0, camTween.t1, k);
+    if (camTween.t >= 1) camTween = null;
+  }
+  controls.update();
+
+  // Animated city effects
+  if (fxState.roads) {
+    roadFlowA.update(elapsed);
+    roadFlowB.update(elapsed);
+  }
+  if (fxState.fence) lightWall.update(elapsed);
+  if (fxState.radar) radarSector.update(elapsed);
+  weather.update(elapsed, dt);
+
+  // Subtle horizontal crown ring & beacon motion + hover highlight
+  heroRingMeshes.forEach((ring, i) => {
+    ring.rotation.y = elapsed * (i % 2 ? -0.45 : 0.35);
+    const s = 1 + Math.sin(elapsed * 2.2 + i) * 0.03;
+    ring.scale.set(s, 1, s);
+  });
+  beaconOrb.scale.setScalar(1 + Math.sin(elapsed * 3.2) * 0.14);
+  starField.rotation.y = elapsed * 0.004;
+
+  for (const lm of heroLandmarks) {
+    const active = lm === hoveredLandmark || lm === focusedLandmark;
+    lm.hoverK += ((active ? 1 : 0) - lm.hoverK) * Math.min(1, dt * 10);
+    lm.selRingMat.opacity = 0.24 + lm.hoverK * 0.65;
+    lm.selRing.scale.setScalar(1 + lm.hoverK * 0.14);
+    const baseEm = isLightTheme() ? 0.04 : 0.0;
+    lm.bodyMat.emissive.set(THEME.highlight);
+    lm.bodyMat.emissiveIntensity = baseEm + lm.hoverK * (isLightTheme() ? 0.18 : 0.35);
+    lm.tagEl.classList.toggle('active', active);
+  }
+
+  if (needsPick) doPick();
+
+  renderCurrentFrame();
+  labelRenderer.render(scene, camera);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+  } else if (rafId === null) {
+    last = performance.now();
+    rafId = requestAnimationFrame(loop);
+  }
+});
+
+addEventListener('resize', () => {
+  const w = innerWidth, h = innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(PR());
+  renderer.setSize(w, h);
+  composer.setPixelRatio(PR());
+  composer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+});
+
+// Live Chinese clock
+const updateClock = () => {
+  $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false });
+};
+updateClock();
+setInterval(updateClock, 1000);
+
+// Boot
+applyTheme(themeKey);
+if (QS.has('weather') && WEATHER_LABELS[QS.get('weather')]) {
+  setWeatherMode(QS.get('weather'));
+}
+if (!$('tgRotate').classList.contains('on') && CONFIG.autoRotate) $('tgRotate').classList.add('on');
+if (!CONFIG.autoRotate) $('tgRotate').classList.remove('on');
+
+// Expose debug inspection API only when ?debug is set
+if (QS.has('debug')) window.__CITY_TWIN__ = {
+  getStats: () => ({
+    proceduralBuildings: buildingSpecs.length,
+    heroLandmarks: heroLandmarks.length,
+    totalBuildings: buildingSpecs.length + heroLandmarks.length,
+    theme: themeKey,
+    bloomEnabled: bloomPass.enabled,
+    weather: weather.getState(),
+    growthProgress,
+    fx: { ...fxState },
+  }),
+  applyTheme,
+  setWeatherMode,
+  replayGrowth,
+  focusLandmarkById: (id) => {
+    const lm = heroLandmarks.find(item => item.id === id);
+    if (lm) focusLandmark(lm);
+  },
+  resetCamera,
+};
+
+rafId = requestAnimationFrame(loop);
+</script>
+</body>
+</html>
