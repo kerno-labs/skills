@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>全球航线网络 · 3D 地球飞线</title>
+<!--
+=====================================================================================
+ world-globe-flylines.html  —  3dmap skill template (family: dataviz/globe, stack: Three.js)
+=====================================================================================
+ PURPOSE
+   Interactive 3D earth with great-circle fly lines between ~24 world cities.
+   • Land as instanced dots sampled from world-atlas countries-110m TopoJSON (dots/holo
+     styles) — or a real day/night textured earth (satellite theme, three-globe images,
+     sun position computed from the current UTC time).
+   • Fresnel atmosphere glow, country borders, graticule, starfield, bloom.
+   • Animated pulse fly lines (TubeGeometry + shader), landing ripples, city markers
+     with CSS2D labels that hide on the far side.
+   • Hover a country → highlight (canvas overlay) + tooltip; hover a city → routes.
+   • Auto-rotate (pauses while dragging), OrbitControls, theme switcher (live rebuild).
+
+ HOW TO CUSTOMIZE
+   DATA    → section "DATA": CITIES [{name,lng,lat,hub}] and makeRoutes() returning
+             [{from:cityName, to:cityName, value}]. COUNTRY_VALUE() gives the tooltip value.
+             Remove the "示例数据" badge when using real data.
+   THEME   → CONFIG.defaultTheme, or ?theme=satellite in the URL. GLOBE_STYLE maps a
+             theme key to 'dots' | 'holo' | 'texture'.
+   CAMERA  → CONFIG.camera.lookAt [lng,lat] + distance; CONFIG.autoRotateSpeed.
+   LOOK    → CONFIG.dotSamples / dotSize / arc height factor in arcCurve().
+
+ KEY FUNCTIONS
+   ll2v(lng,lat,r)       lon/lat → Vector3 (matches SphereGeometry UVs & equirect textures)
+   buildCountryCanvas()  rasterises countries into an equirect ID canvas (land mask + picking)
+   buildGlobe()          disposes & rebuilds all theme-dependent layers
+   buildDots / buildTextured / buildBorders / buildAtmosphere / buildFlylines / buildCities
+   pickCountry(point)    sphere hit → lon/lat → ID canvas pixel → country index
+   applyTheme(key)       CSS vars + bloom + rebuild
+
+ Serve over http (python3 -m http.server). Data: world-atlas@2.0.2 (Natural Earth),
+ textures: three-globe@2.45.0 example images (NASA Blue Marble / Black Marble).
+=====================================================================================
+-->
+<style>
+  :root{--bg0:#04173a;--bg1:#01050f;--fg:#cfefff;--muted:rgba(207,239,255,.62);--accent:#00e5ff;--accent2:#00ffa3;--hl:#00ffd5;
+    --panel:rgba(6,26,56,.42);--line:rgba(63,208,255,.26);--font:'PingFang SC','Microsoft YaHei',sans-serif}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--bg1);color:var(--fg);font-family:var(--font);-webkit-font-smoothing:antialiased}
+  #stage{position:fixed;inset:0} #stage canvas{display:block}
+  .labels-layer{position:fixed!important;inset:0;pointer-events:none;z-index:2}
+  .glass{background:var(--panel);backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 36px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.07)}
+  header{position:fixed;top:0;left:0;right:0;height:84px;z-index:5;pointer-events:none;background:linear-gradient(180deg,color-mix(in srgb,var(--bg1) 80%,transparent),transparent)}
+  .tb-title{position:absolute;left:50%;top:12px;transform:translateX(-50%);text-align:center;white-space:nowrap}
+  .tb-title h1{font-size:27px;font-weight:700;letter-spacing:7px;background:linear-gradient(180deg,#fff,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 12px color-mix(in srgb,var(--accent) 50%,transparent))}
+  .tb-title p{font-size:12px;color:var(--muted);letter-spacing:3px;margin-top:4px}
+  .tb-title::before,.tb-title::after{content:"";position:absolute;top:19px;width:160px;height:2px;background:linear-gradient(90deg,transparent,var(--accent))}
+  .tb-title::before{right:calc(100% + 18px)} .tb-title::after{left:calc(100% + 18px);transform:scaleX(-1)}
+  .badge{display:inline-block;padding:1px 8px;margin-left:8px;border-radius:10px;font-size:11px;letter-spacing:1px;color:var(--bg1);background:var(--accent2)}
+  #clock{position:absolute;right:22px;top:20px;padding:8px 14px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;pointer-events:auto}
+  .panel{position:fixed;z-index:4;padding:16px;width:272px}
+  .panel h3{font-size:14px;letter-spacing:2px;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  .panel h3::before{content:"";width:4px;height:14px;border-radius:2px;background:linear-gradient(var(--accent),var(--accent2))}
+  #statPanel{left:20px;top:100px}
+  #legendPanel{right:20px;top:100px;width:236px}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+  .kpi{padding:8px 4px;border-radius:10px;text-align:center;background:color-mix(in srgb,var(--accent) 8%,transparent);border:1px solid var(--line)}
+  .kpi b{display:block;font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums;text-shadow:0 0 10px color-mix(in srgb,var(--accent) 45%,transparent)}
+  .kpi span{font-size:11px;color:var(--muted)}
+  #routes{list-style:none;display:flex;flex-direction:column;gap:6px;max-height:330px;overflow:hidden}
+  #routes li{display:grid;grid-template-columns:18px 1fr 54px;gap:6px;align-items:center;font-size:12px;padding:5px 7px;border-radius:8px;background:color-mix(in srgb,var(--fg) 5%,transparent)}
+  #routes li i{font-style:normal;width:8px;height:8px;border-radius:50%;box-shadow:0 0 8px currentColor;background:currentColor}
+  #routes li em{font-style:normal;text-align:right;color:var(--accent);font-variant-numeric:tabular-nums}
+  #routes li span b{font-weight:400;color:var(--muted);margin:0 4px}
+  .ramp{height:10px;border-radius:5px;border:1px solid var(--line)}
+  .ramp-lbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:5px 0 12px}
+  .lg-item{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-top:8px}
+  .lg-item s{flex:none;text-decoration:none}
+  .toggles{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .toggles label{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;user-select:none}
+  .toggles input{accent-color:var(--accent)}
+  #themeBox{position:fixed;right:20px;bottom:24px;z-index:4;padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+  #themeBox .ttl{color:var(--muted);letter-spacing:2px}
+  #themeChips{display:flex;gap:6px;flex-wrap:wrap;max-width:236px}
+  button{font:inherit;color:var(--fg);background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid var(--line);border-radius:8px;padding:4px 9px;cursor:pointer}
+  #themeChips button{display:flex;align-items:center;gap:6px;font-size:12px}
+  #themeChips button s{width:10px;height:10px;border-radius:50%;text-decoration:none}
+  #themeChips button.on{border-color:var(--accent);color:var(--accent);box-shadow:0 0 10px color-mix(in srgb,var(--accent) 40%,transparent)}
+  #tooltip{position:fixed;z-index:6;pointer-events:none;padding:10px 14px;min-width:150px;font-size:12px;opacity:0;transform:translate(14px,14px);transition:opacity .15s}
+  #tooltip.show{opacity:1}
+  #tooltip h4{font-size:15px;margin-bottom:6px;color:var(--hl)}
+  #tooltip .row{display:flex;justify-content:space-between;gap:16px;line-height:1.8;color:var(--muted)}
+  #tooltip .row b{color:var(--fg);font-variant-numeric:tabular-nums}
+  .city-label{font-size:12px;color:var(--fg);white-space:nowrap;padding:2px 7px;border-radius:5px;transform:translate(0,-130%);transition:opacity .3s;
+    background:color-mix(in srgb,var(--bg1) 55%,transparent);border:1px solid var(--line);text-shadow:0 0 6px color-mix(in srgb,var(--accent) 60%,transparent)}
+  .city-label.hub{font-weight:700;color:var(--hl);border-color:var(--hl)}
+  #loading{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:radial-gradient(ellipse at center,var(--bg0),var(--bg1));transition:opacity .6s}
+  #loading.hide{opacity:0;pointer-events:none}
+  .spinner{width:54px;height:54px;border-radius:50%;border:3px solid color-mix(in srgb,var(--accent) 20%,transparent);border-top-color:var(--accent);animation:spin 1s linear infinite}
+  #loading p{letter-spacing:3px;color:var(--muted);font-size:13px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #error{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:21;padding:24px 28px;width:380px;text-align:center}
+  #error[hidden]{display:none} #error h3{color:#ff6b6b;margin-bottom:10px} #error p{font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:12px}
+  #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:8;padding:8px 16px;font-size:12px;opacity:0;transition:opacity .4s;pointer-events:none}
+  #toast.show{opacity:1}
+  footer{position:fixed;left:20px;bottom:24px;z-index:3;font-size:11px;color:var(--muted);letter-spacing:1px;line-height:1.7}
+  @media (max-width:900px){.panel{display:none}.tb-title::before,.tb-title::after{display:none}}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm",
+  "topojson-client": "https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/+esm"
+} }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<header>
+  <div class="tb-title"><h1>全球航线网络 · 3D 地球</h1><p>国际枢纽航线流量实时监测 <span class="badge">示例数据</span></p></div>
+  <div id="clock" class="glass">--</div>
+</header>
+
+<aside id="statPanel" class="glass panel">
+  <h3>航线概览</h3>
+  <div class="kpis">
+    <div class="kpi"><b id="kCity">-</b><span>城市</span></div>
+    <div class="kpi"><b id="kRoute">-</b><span>航线</span></div>
+    <div class="kpi"><b id="kFlow">-</b><span>周航班</span></div>
+  </div>
+  <h3>热门航线 TOP8</h3>
+  <ol id="routes"></ol>
+</aside>
+
+<aside id="legendPanel" class="glass panel">
+  <h3>图例</h3>
+  <div class="ramp" id="rampBar"></div>
+  <div class="ramp-lbl"><span>低流量</span><span>高流量</span></div>
+  <div class="lg-item"><s id="lgHub" style="width:12px;height:12px;border-radius:50%"></s>枢纽城市</div>
+  <div class="lg-item"><s id="lgCity" style="width:9px;height:9px;border-radius:50%;margin:0 1.5px"></s>通航城市</div>
+  <div class="lg-item"><s id="lgLine" style="width:28px;height:3px;border-radius:2px"></s>飞线：脉冲方向 = 航向</div>
+  <div class="toggles">
+    <label><input type="checkbox" id="tRotate" checked>自动旋转</label>
+    <label><input type="checkbox" id="tLines" checked>飞线</label>
+    <label><input type="checkbox" id="tLabels" checked>城市标签</label>
+    <label><input type="checkbox" id="tBorders" checked>国界线</label>
+  </div>
+</aside>
+
+<div id="themeBox" class="glass"><span class="ttl">主题风格</span><div id="themeChips"></div></div>
+<div id="tooltip" class="glass"></div>
+<div id="toast" class="glass"></div>
+<div id="loading"><div class="spinner"></div><p id="loadingText">正在加载世界地图数据…</p></div>
+<div id="error" class="glass" hidden><h3>世界地图数据加载失败</h3><p id="errMsg"></p><button id="retryBtn">重试</button></div>
+<footer>拖拽旋转 · 滚轮缩放 · 悬停查看国家与城市<br>Natural Earth / world-atlas · NASA Blue Marble</footer>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { geoEquirectangular, geoPath, geoGraticule10 } from 'd3-geo';
+import * as topojson from 'topojson-client';
+
+/* =============================================================================
+ * CONFIG
+ * ===========================================================================*/
+const CONFIG = {
+  worldUrl: 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json',
+  textures: {
+    day: 'https://cdn.jsdelivr.net/npm/three-globe@2.45.0/example/img/earth-blue-marble.jpg',
+    night: 'https://cdn.jsdelivr.net/npm/three-globe@2.45.0/example/img/earth-night.jpg',
+    bump: 'https://cdn.jsdelivr.net/npm/three-globe@2.45.0/example/img/earth-topology.png'
+  },
+  R: 100,                 // globe radius
+  dotSamples: 64000,      // fibonacci samples on the full sphere (~29% land)
+  dotSize: 0.46,
+  idCanvas: [2048, 1024], // equirect raster for land mask + picking
+  camera: { fov: 42, lookAt: [112, 22], distance: 330 },
+  autoRotateSpeed: 0.45,
+  sunMode: 'showcase',    // 'realtime' = true sub-solar point from UTC now; 'showcase' = terminator placed beside the initial view
+  defaultTheme: 'tech-blue',
+  seed: 9527
+};
+const QS = new URLSearchParams(location.search);
+
+/* =============================================================================
+ * THEME  (copied from themes/themes.json — family includes "globe")
+ * ===========================================================================*/
+const THEMES = /*@THEMES*/{
+  "tech-blue": {"label": "科技蓝大屏", "family": ["dataviz", "globe"], "background": "#020b1a", "backgroundGradient": ["#04173a", "#01050f"], "fog": {"color": "#020b1a", "near": 80, "far": 400}, "land": {"top": "#0a3a6b", "side": "#06244a", "opacity": 0.92, "metalness": 0.2, "roughness": 0.6}, "border": {"color": "#3fd0ff", "glow": "#00b4ff", "width": 1.5}, "highlight": "#00ffd5", "accent": ["#00e5ff", "#00ffa3", "#ffd23f", "#ff5d73"], "ramp": ["#0b3c6f", "#1066a8", "#1b9fe0", "#3fd0ff", "#a6f0ff"], "lights": {"ambient": ["#4a7bd1", 0.6], "directional": ["#9fd8ff", 1.2]}, "postfx": {"bloom": {"strength": 1.1, "radius": 0.4, "threshold": 0.15}}, "effects": ["scanline", "borderFlow", "gridFloor", "particles"], "font": {"family": "'PingFang SC','Microsoft YaHei',sans-serif", "color": "#cfefff"}},
+  "aurora": {"label": "极光渐变", "family": ["dataviz", "globe"], "background": "#050816", "backgroundGradient": ["#0b1a3a", "#020309"], "fog": {"color": "#050816", "near": 90, "far": 420}, "land": {"top": "#14213d", "side": "#0a1124", "opacity": 0.9, "gradientTop": ["#00d4ff", "#7b2ff7"]}, "border": {"color": "#7af5ff", "glow": "#7b2ff7", "width": 1.4}, "highlight": "#7af5ff", "accent": ["#00d4ff", "#7b2ff7", "#00ffa3", "#ff6ad5"], "ramp": ["#1a1f5c", "#3a2fb0", "#7b2ff7", "#00d4ff", "#b8fff0"], "lights": {"ambient": ["#6a7cff", 0.5], "directional": ["#c8f7ff", 1.0]}, "postfx": {"bloom": {"strength": 1.2, "radius": 0.7, "threshold": 0.1}}, "effects": ["stars", "auroraSky", "borderFlow"], "font": {"family": "'Inter','PingFang SC',sans-serif", "color": "#e0f7ff"}},
+  "hologram": {"label": "全息线框", "family": ["dataviz", "globe", "stylized"], "background": "#000a0a", "backgroundGradient": ["#00201f", "#000303"], "fog": {"color": "#000a0a", "near": 80, "far": 300}, "land": {"top": "#00ffd0", "side": "#00ffd0", "opacity": 0.12, "wireframe": true, "fresnel": true}, "border": {"color": "#5cffe4", "glow": "#00ffd0", "width": 1}, "highlight": "#ffffff", "accent": ["#00ffd0", "#7dfcff", "#ffffff", "#ff6b6b"], "ramp": ["#003d36", "#007a6b", "#00b8a1", "#00ffd0", "#c9fff5"], "lights": {"ambient": ["#00ffd0", 0.4], "directional": ["#ffffff", 0.5]}, "postfx": {"bloom": {"strength": 1.4, "radius": 0.6, "threshold": 0.0}, "scanlines": true}, "effects": ["scanline", "flicker", "particles"], "font": {"family": "'Share Tech Mono',monospace", "color": "#9ffff0"}},
+  "satellite": {"label": "写实卫星", "family": ["geo", "globe"], "background": "#000000", "fog": null, "basemap": "esri-world-imagery", "land": {"top": "#ffffff", "side": "#808080", "opacity": 1}, "border": {"color": "#ffffff", "glow": null, "width": 1}, "highlight": "#ffd400", "accent": ["#ffd400", "#00e0ff", "#ff4d4d", "#ffffff"], "ramp": ["#ffffcc", "#a1dab4", "#41b6c4", "#2c7fb8", "#253494"], "lights": {"ambient": ["#ffffff", 0.5], "directional": ["#ffffff", 1.0]}, "postfx": {"atmosphere": true}, "effects": ["atmosphere", "dayNight"], "font": {"family": "'Inter','PingFang SC',sans-serif", "color": "#ffffff"}},
+  "dark-elegant": {"label": "暗夜金", "family": ["dataviz", "geo", "globe"], "background": "#0d0d0f", "backgroundGradient": ["#1a1a1f", "#050506"], "fog": {"color": "#0d0d0f", "near": 100, "far": 450}, "land": {"top": "#1c1c22", "side": "#111115", "opacity": 1, "metalness": 0.4, "roughness": 0.5}, "border": {"color": "#c9a45c", "glow": "#e8c27a", "width": 1.2}, "highlight": "#ffd27a", "accent": ["#e8c27a", "#ffffff", "#9b8458", "#d46a4c"], "ramp": ["#2b2418", "#5a4a2c", "#8f7444", "#c9a45c", "#f4dca2"], "lights": {"ambient": ["#ffffff", 0.3], "directional": ["#ffe6b0", 1.1]}, "postfx": {"bloom": {"strength": 0.6, "radius": 0.3, "threshold": 0.4}}, "effects": ["borderFlow"], "font": {"family": "'Noto Serif SC',serif", "color": "#f1e3c2"}},
+  "sunset-warm": {"label": "日落暖调", "family": ["dataviz", "geo", "globe"], "background": "#1e1126", "backgroundGradient": ["#3a1c3f", "#120a18"], "fog": {"color": "#2a1530", "near": 80, "far": 380}, "land": {"top": "#3d2140", "side": "#24122a", "opacity": 0.95}, "border": {"color": "#ff9e64", "glow": "#ff6b6b", "width": 1.4}, "highlight": "#ffe29a", "accent": ["#ff9e64", "#ff6b6b", "#ffe29a", "#c77dff"], "ramp": ["#3d1e4a", "#7a2e5a", "#c4455d", "#ff7b54", "#ffd27a"], "lights": {"ambient": ["#ff9e9e", 0.5], "directional": ["#ffcf99", 1.1]}, "postfx": {"bloom": {"strength": 0.9, "radius": 0.5, "threshold": 0.2}}, "effects": ["borderFlow", "particles"], "font": {"family": "'Inter','PingFang SC',sans-serif", "color": "#ffe9d6"}}
+}/*@END*/;
+const GLOBE_STYLE = { 'tech-blue': 'dots', aurora: 'dots', hologram: 'holo', satellite: 'texture', 'dark-elegant': 'dots', 'sunset-warm': 'dots' };
+if (THEMES[QS.get('theme')]) CONFIG.defaultTheme = QS.get('theme');
+let THEME = THEMES[CONFIG.defaultTheme], themeKey = CONFIG.defaultTheme;
+const C = c => new THREE.Color(c);
+
+function applyThemeCSS(t) {
+  const s = document.documentElement.style, g = t.backgroundGradient || ['#071226', t.background];
+  s.setProperty('--bg0', g[0]); s.setProperty('--bg1', g[1]);
+  s.setProperty('--fg', t.font.color); s.setProperty('--muted', `color-mix(in srgb, ${t.font.color} 62%, transparent)`);
+  s.setProperty('--accent', t.accent[0]); s.setProperty('--accent2', t.accent[1]); s.setProperty('--hl', t.highlight);
+  s.setProperty('--panel', `color-mix(in srgb, ${g[0]} 50%, transparent)`);
+  s.setProperty('--line', `color-mix(in srgb, ${t.border.color} 30%, transparent)`);
+  s.setProperty('--font', t.font.family);
+}
+
+/* =============================================================================
+ * DATA  (seeded demo data — replace with your own)
+ * ===========================================================================*/
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const fmt = v => Math.round(v).toLocaleString('zh-CN');
+
+const CITIES = [
+  ['北京', 116.40, 39.90, 1], ['上海', 121.47, 31.23, 1], ['香港', 114.17, 22.32, 0], ['东京', 139.69, 35.69, 0],
+  ['首尔', 126.98, 37.57, 0], ['新加坡', 103.82, 1.35, 0], ['曼谷', 100.50, 13.76, 0], ['迪拜', 55.27, 25.20, 1],
+  ['孟买', 72.88, 19.08, 0], ['莫斯科', 37.62, 55.76, 0], ['伊斯坦布尔', 28.98, 41.01, 0], ['伦敦', -0.13, 51.51, 1],
+  ['巴黎', 2.35, 48.86, 0], ['法兰克福', 8.68, 50.11, 0], ['开罗', 31.24, 30.04, 0], ['约翰内斯堡', 28.05, -26.20, 0],
+  ['拉各斯', 3.38, 6.52, 0], ['纽约', -74.01, 40.71, 1], ['洛杉矶', -118.24, 34.05, 0], ['温哥华', -123.12, 49.28, 0],
+  ['墨西哥城', -99.13, 19.43, 0], ['圣保罗', -46.63, -23.55, 0], ['悉尼', 151.21, -33.87, 0], ['奥克兰', 174.76, -36.85, 0]
+].map(([name, lng, lat, hub]) => ({ name, lng, lat, hub: !!hub }));
+
+/** OD routes [{from,to,value}] — hubs fan out + seeded random links. */
+function makeRoutes() {
+  const rnd = mulberry32(CONFIG.seed), out = [], seen = new Set();
+  const add = (a, b) => { const k = [a, b].sort().join('-'); if (a === b || seen.has(k)) return; seen.add(k); out.push({ from: a, to: b, value: Math.round(60 + rnd() * 940) }); };
+  const hubs = CITIES.filter(c => c.hub).map(c => c.name);
+  ['上海', '北京'].forEach(h => CITIES.forEach(c => { if (rnd() < 0.55) add(h, c.name); }));
+  hubs.forEach(h => { for (let i = 0; i < 3; i++) add(h, CITIES[Math.floor(rnd() * CITIES.length)].name); });
+  return out.slice(0, 34);
+}
+const COUNTRY_VALUE = id => Math.round(20 + mulberry32(CONFIG.seed ^ (Number(id) || 7))() * 980);
+const ZH = { China: '中国', 'United States of America': '美国', Russia: '俄罗斯', Canada: '加拿大', Brazil: '巴西', Australia: '澳大利亚', India: '印度', Japan: '日本',
+  Germany: '德国', France: '法国', 'United Kingdom': '英国', Italy: '意大利', Spain: '西班牙', Mexico: '墨西哥', Indonesia: '印度尼西亚', 'South Korea': '韩国',
+  'North Korea': '朝鲜', 'Saudi Arabia': '沙特阿拉伯', Turkey: '土耳其', Iran: '伊朗', Egypt: '埃及', 'South Africa': '南非', Nigeria: '尼日利亚', Argentina: '阿根廷',
+  Kazakhstan: '哈萨克斯坦', Mongolia: '蒙古', Thailand: '泰国', Vietnam: '越南', Malaysia: '马来西亚', Philippines: '菲律宾', Pakistan: '巴基斯坦', Ukraine: '乌克兰',
+  Poland: '波兰', Sweden: '瑞典', Norway: '挪威', Finland: '芬兰', Greenland: '格陵兰', Algeria: '阿尔及利亚', Libya: '利比亚', 'Dem. Rep. Congo': '刚果（金）',
+  Ethiopia: '埃塞俄比亚', Kenya: '肯尼亚', Chile: '智利', Peru: '秘鲁', Colombia: '哥伦比亚', Venezuela: '委内瑞拉', 'New Zealand': '新西兰', Myanmar: '缅甸',
+  Afghanistan: '阿富汗', Iraq: '伊拉克', 'United Arab Emirates': '阿联酋', Taiwan: '中国台湾', Bolivia: '玻利维亚', Sudan: '苏丹', Mali: '马里', Niger: '尼日尔',
+  Chad: '乍得', Angola: '安哥拉', Tanzania: '坦桑尼亚', Madagascar: '马达加斯加', Morocco: '摩洛哥', Greece: '希腊', Portugal: '葡萄牙', Netherlands: '荷兰',
+  Belgium: '比利时', Switzerland: '瑞士', Austria: '奥地利', Romania: '罗马尼亚', Belarus: '白俄罗斯', Iceland: '冰岛', Ireland: '爱尔兰', Cuba: '古巴',
+  Nepal: '尼泊尔', Bangladesh: '孟加拉国', Laos: '老挝', Cambodia: '柬埔寨', 'Papua New Guinea': '巴布亚新几内亚', Uzbekistan: '乌兹别克斯坦', Turkmenistan: '土库曼斯坦' };
+
+/* =============================================================================
+ * SCENE
+ * ===========================================================================*/
+const R = CONFIG.R;
+/** lon/lat → position. Matches THREE.SphereGeometry UV layout, so equirect textures line up. */
+function ll2v(lng, lat, r = R) {
+  const la = THREE.MathUtils.degToRad(lat), lo = THREE.MathUtils.degToRad(lng);
+  return new THREE.Vector3(r * Math.cos(la) * Math.cos(lo), r * Math.sin(la), -r * Math.cos(la) * Math.sin(lo));
+}
+const v2ll = v => { const n = v.clone().normalize(); return [THREE.MathUtils.radToDeg(Math.atan2(-n.z, n.x)), THREE.MathUtils.radToDeg(Math.asin(n.y))]; };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.getElementById('stage').appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight); labelRenderer.domElement.className = 'labels-layer';
+document.body.appendChild(labelRenderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, innerWidth / innerHeight, 1, 6000);
+camera.position.copy(ll2v(...CONFIG.camera.lookAt, 900));
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.06; controls.enablePan = false;
+controls.minDistance = 150; controls.maxDistance = 800; controls.rotateSpeed = 0.5;
+controls.autoRotateSpeed = CONFIG.autoRotateSpeed;
+
+const ambient = new THREE.AmbientLight('#ffffff', 0.5);
+const sun = new THREE.DirectionalLight('#ffffff', 1.2);
+scene.add(ambient, sun);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1, 0.5, 0.2);
+composer.addPass(bloom); composer.addPass(new OutputPass());
+let bloomOn = true;
+
+const globe = new THREE.Group(); scene.add(globe);
+
+// Starfield (persistent; twinkle shader)
+const stars = (() => {
+  const n = 2600, pos = new Float32Array(n * 3), size = new Float32Array(n), rnd = mulberry32(42);
+  for (let i = 0; i < n; i++) {
+    const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize().multiplyScalar(1200 + rnd() * 1800);
+    pos.set([v.x, v.y, v.z], i * 3); size[i] = 0.6 + Math.pow(rnd(), 4) * 3.4;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uColor: { value: C('#ffffff') }, uPR: { value: renderer.getPixelRatio() } },
+    vertexShader: `attribute float aSize; uniform float uTime; uniform float uPR; varying float vA;
+      void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); vA = .55 + .45*sin(uTime*1.5 + position.x*.05 + position.y*.03);
+      gl_PointSize = aSize * uPR * 2.0; gl_Position = projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 uColor; varying float vA; void main(){ float d = length(gl_PointCoord-.5); if(d>.5) discard;
+      gl_FragColor = vec4(uColor, smoothstep(.5, 0., d) * vA);
+      #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const p = new THREE.Points(g, m); scene.add(p); return p;
+})();
+
+function makeBackground(t) {
+  const g = t.backgroundGradient || ['#06122b', t.background];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  const ctx = cv.getContext('2d'), grd = ctx.createRadialGradient(256, 256, 30, 256, 256, 360);
+  grd.addColorStop(0, g[0]); grd.addColorStop(1, g[1]); ctx.fillStyle = grd; ctx.fillRect(0, 0, 512, 512);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; return tex;
+}
+
+/* ---------- shaders ---------- */
+const FRESNEL_VS = `varying vec3 vN; varying vec3 vV; varying vec3 vW;
+  void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vec4 mv = viewMatrix*w; vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`;
+const ATMO_FS = `uniform vec3 uColor; uniform float uIntensity; varying vec3 vN; varying vec3 vV;
+  void main(){ float d = dot(vN, vV); float s = smoothstep(0., .52, -d); float a = pow(max(s, 1e-4), 2.2) * step(1e-4, s);
+  gl_FragColor = vec4(uColor, a * uIntensity);
+  #include <colorspace_fragment>
+  }`;
+const BASE_FS = `uniform vec3 uColor; uniform vec3 uRim; uniform float uOpacity; uniform float uTime; uniform float uScan;
+  varying vec3 vN; varying vec3 vV; varying vec3 vW;
+  void main(){ float f = pow(max(1. - max(dot(vN, vV), 0.), 1e-4), 2.6);
+    vec3 c = uColor + uRim * f * .7;
+    float dy = (vW.y - (mod(uTime*30., 260.) - 130.))/3.;
+    float band = uScan * exp(-dy * dy);
+    float lines = uScan * .35 * step(.5, fract(vW.y*.5));
+    c += uRim * (band*1.2 + lines*.15);
+    gl_FragColor = vec4(c, uOpacity + f*.5 + band*.4);
+    #include <colorspace_fragment>
+  }`;
+const DAYNIGHT_FS = `uniform sampler2D uDay; uniform sampler2D uNight; uniform vec3 uSun; uniform vec3 uRim;
+  varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv2;
+  void main(){
+    vec3 n = normalize(vW);
+    float l = dot(n, normalize(uSun));
+    float k = smoothstep(-.12, .22, l);
+    vec3 day = texture2D(uDay, vUv2).rgb * (.25 + .95*max(l, 0.));
+    vec3 night = texture2D(uNight, vUv2).rgb * vec3(1.25, 1.05, .8) * 1.6;
+    vec3 c = mix(night, day, k);
+    float f = pow(max(1. - max(dot(vN, vV), 0.), 1e-4), 3.);
+    c += uRim * f * (.25 + .75*k);
+    gl_FragColor = vec4(c, 1.);
+    #include <colorspace_fragment>
+  }`;
+const FLY_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
+const FLY_FS = `uniform vec3 uColor; uniform vec3 uHead; uniform float uTime; uniform float uSpeed; uniform float uOffset; uniform float uLen; uniform float uBase;
+  varying vec2 vUv;
+  void main(){ float head = fract(uTime*uSpeed + uOffset) * (1. + uLen);
+    float d = head - vUv.x;
+    float trail = (d > 0. && d < uLen) ? pow(max(1. - d/uLen, 1e-4), 2.2) : 0.;
+    vec3 c = mix(uColor, uHead, pow(max(trail, 1e-4), 3.) * step(1e-4, trail)) * (1. + trail*.8);
+    gl_FragColor = vec4(c, uBase + trail);
+    #include <colorspace_fragment>
+  }`;
+const RIPPLE_FS = `uniform vec3 uColor; uniform float uTime; uniform float uPhase; varying vec2 vUv;
+  void main(){ float d = length(vUv-.5)*2.; if (d > 1.) discard;
+    float w = fract(d*1.2 - uTime*.8 + uPhase); float ring = smoothstep(.75, .98, w) * (1. - d);
+    float core = smoothstep(.28, .18, d);
+    gl_FragColor = vec4(uColor * (1. + core*.5), max(ring, core));
+    #include <colorspace_fragment>
+  }`;
+
+/* =============================================================================
+ * LAYERS
+ * ===========================================================================*/
+const S = { topo: null, countries: null, idData: null, textures: null, routes: makeRoutes(), cityObjs: [], flylines: [], ripples: [],
+  layers: {}, hoverCountry: -1, hoverCity: null, base: null };
+const cityByName = Object.fromEntries(CITIES.map(c => [c.name, c]));
+
+function disposeObject(obj) {
+  obj.traverse(o => {
+    if (o.isCSS2DObject && o.element) o.element.remove();
+    if (o.geometry) o.geometry.dispose();
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    mats.forEach(m => { if (m.map && m.map.userData.owned) m.map.dispose(); m.dispose(); });
+  });
+}
+function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); disposeObject(c); } }
+
+/** Rasterise every country with a unique colour into an equirect canvas (land mask + O(1) picking). */
+function buildCountryCanvas() {
+  const [W, H] = CONFIG.idCanvas;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const proj = geoEquirectangular().scale(W / (2 * Math.PI)).translate([W / 2, H / 2]);
+  const path = geoPath(proj, ctx);
+  S.countries.features.forEach((f, i) => {
+    ctx.fillStyle = `rgb(${(i % 16) * 16 + 8},${Math.floor(i / 16) * 16 + 8},128)`;
+    ctx.beginPath(); path(f); ctx.fill();
+  });
+  S.idData = ctx.getImageData(0, 0, W, H).data;
+  S.proj = proj;
+}
+function countryAt(lng, lat) {
+  const [W, H] = CONFIG.idCanvas;
+  const x = Math.min(W - 1, Math.max(0, Math.floor((lng + 180) / 360 * W))), y = Math.min(H - 1, Math.max(0, Math.floor((90 - lat) / 180 * H)));
+  const o = (y * W + x) * 4, d = S.idData;
+  if (d[o + 3] < 200) return -1;
+  const i = Math.round((d[o] - 8) / 16) + Math.round((d[o + 1] - 8) / 16) * 16;
+  return i < S.countries.features.length ? i : -1;
+}
+
+function buildBase(style) {
+  const geo = new THREE.SphereGeometry(R, 96, 64);
+  let mat;
+  if (style === 'texture') {
+    mat = new THREE.ShaderMaterial({
+      uniforms: { uDay: { value: S.textures.day }, uNight: { value: S.textures.night }, uSun: { value: CONFIG.sunMode === 'realtime' ? sunDirection() : ll2v(CONFIG.camera.lookAt[0] + 55, 12, 1) }, uRim: { value: C('#6fb7ff') } },
+      vertexShader: FRESNEL_VS.replace('varying vec3 vW;', 'varying vec3 vW; varying vec2 vUv2;').replace('vW = w.xyz;', 'vW = w.xyz; vUv2 = uv;'),
+      fragmentShader: DAYNIGHT_FS });
+  } else {
+    const holo = style === 'holo';
+    mat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: C(holo ? '#000000' : THEME.land.side).multiplyScalar(holo ? 1 : 0.55) }, uRim: { value: C(THEME.border.glow || THEME.border.color) },
+        uOpacity: { value: holo ? 0.05 : 1 }, uTime: { value: 0 }, uScan: { value: holo ? 1 : 0 } },
+      vertexShader: FRESNEL_VS, fragmentShader: BASE_FS, transparent: holo });   // depthWrite stays on so the far hemisphere is hidden
+  }
+  const mesh = new THREE.Mesh(geo, mat); mesh.name = 'base'; mesh.renderOrder = -1;
+  S.base = mesh; S.layers.base = mesh; globe.add(mesh);
+}
+
+function buildDots(style) {
+  const N = CONFIG.dotSamples, golden = Math.PI * (3 - Math.sqrt(5)), keep = [];
+  for (let i = 0; i < N; i++) {
+    const y = 1 - 2 * (i + 0.5) / N, r = Math.sqrt(1 - y * y), th = i * golden;
+    const v = new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r);
+    const [lng, lat] = v2ll(v);
+    if (countryAt(lng, lat) >= 0) keep.push([v, lat]);
+  }
+  const holo = style === 'holo';
+  const geo = new THREE.CircleGeometry(CONFIG.dotSize * (holo ? 0.8 : 1), 6);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ transparent: true, opacity: holo ? 0.85 : 0.95, side: THREE.DoubleSide }), keep.length);
+  const grad = THEME.land.gradientTop || [THEME.ramp[2], THEME.ramp[4]];
+  const c0 = C(grad[0]), c1 = C(grad[1]), tmp = new THREE.Color(), dummy = new THREE.Object3D(), rnd = mulberry32(3);
+  keep.forEach(([v, lat], i) => {
+    dummy.position.copy(v).multiplyScalar(R + 0.25); dummy.lookAt(v.clone().multiplyScalar(R * 2)); dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    tmp.copy(c0).lerp(c1, (lat + 60) / 140 + (rnd() - 0.5) * 0.25).multiplyScalar((holo ? 0.45 : 0.75) + rnd() * 0.35);
+    mesh.setColorAt(i, tmp);
+  });
+  mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+  S.layers.dots = mesh; globe.add(mesh);
+}
+
+function lineGeometryFrom(multiLines, r) {
+  const pos = [];
+  for (const line of multiLines) for (let i = 0; i < line.length - 1; i++) {
+    const a = line[i], b = line[i + 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));  // densify long segments
+    for (let s = 0; s < steps; s++) {
+      const t0 = s / steps, t1 = (s + 1) / steps;
+      const p = ll2v(a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0, r), q = ll2v(a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1, r);
+      pos.push(p.x, p.y, p.z, q.x, q.y, q.z);
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return g;
+}
+function buildBorders(style) {
+  const o = S.topo.objects.countries;
+  const inner = topojson.mesh(S.topo, o, (a, b) => a !== b), coast = topojson.mesh(S.topo, o, (a, b) => a === b);
+  const tex = style === 'texture';
+  const g = new THREE.Group();
+  g.add(new THREE.LineSegments(lineGeometryFrom(inner.coordinates, R + 0.4), new THREE.LineBasicMaterial({ color: THEME.border.color, transparent: true, opacity: tex ? 0.35 : 0.55 })));
+  g.add(new THREE.LineSegments(lineGeometryFrom(coast.coordinates, R + 0.4), new THREE.LineBasicMaterial({ color: tex ? '#ffffff' : THEME.border.color, transparent: true, opacity: tex ? 0.25 : 0.9 })));
+  const grat = geoGraticule10().coordinates;
+  g.add(new THREE.LineSegments(lineGeometryFrom(grat, R + 0.15), new THREE.LineBasicMaterial({ color: THEME.border.color, transparent: true, opacity: style === 'holo' ? 0.22 : 0.07, depthWrite: false })));
+  S.layers.borders = g; globe.add(g);
+}
+
+function buildHighlight() {
+  const [W, H] = [2048, 1024];
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.userData.owned = true;
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R + 0.55, 96, 64), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  mesh.renderOrder = 2;
+  S.highlight = { mesh, cv, ctx: cv.getContext('2d'), tex, path: geoPath(geoEquirectangular().scale(W / (2 * Math.PI)).translate([W / 2, H / 2]), cv.getContext('2d')) };
+  globe.add(mesh);
+}
+function drawHighlight(i) {
+  const h = S.highlight; if (!h) return;
+  h.ctx.clearRect(0, 0, h.cv.width, h.cv.height);
+  if (i >= 0) {
+    const f = S.countries.features[i];
+    h.ctx.beginPath(); h.path(f);
+    h.ctx.fillStyle = THEME.highlight; h.ctx.globalAlpha = 0.22; h.ctx.fill();
+    h.ctx.globalAlpha = 1; h.ctx.lineWidth = 2.5; h.ctx.strokeStyle = THEME.highlight; h.ctx.stroke();
+  }
+  h.tex.needsUpdate = true;
+}
+
+function buildAtmosphere(style) {
+  const color = style === 'texture' ? '#5aaeff' : (THEME.border.glow || THEME.accent[0]);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(R * 1.16, 96, 64), new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: C(color) }, uIntensity: { value: style === 'texture' ? 0.85 : 0.42 } },
+    vertexShader: FRESNEL_VS, fragmentShader: ATMO_FS, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  S.layers.atmo = mesh; globe.add(mesh);
+}
+
+/** Great-circle arc lifted by sin(πt): height grows with angular distance. */
+function arcCurve(a, b) {
+  const va = ll2v(a.lng, a.lat, 1), vb = ll2v(b.lng, b.lat, 1), ang = va.angleTo(vb), pts = [];
+  const h = R * (0.05 + ang * 0.16);
+  for (let i = 0; i <= 64; i++) {
+    const t = i / 64, s = Math.sin(ang);
+    const v = va.clone().multiplyScalar(Math.sin((1 - t) * ang) / s).add(vb.clone().multiplyScalar(Math.sin(t * ang) / s));
+    pts.push(v.multiplyScalar(R + 0.6 + Math.sin(Math.PI * t) * h));
+  }
+  return new THREE.CatmullRomCurve3(pts);
+}
+function buildFlylines() {
+  const g = new THREE.Group(), vmax = Math.max(...S.routes.map(r => r.value)), rnd = mulberry32(77);
+  S.flylines = [];
+  const cA = C(THEME.accent[0]), cB = C(THEME.accent[2]);
+  for (const r of S.routes) {
+    const a = cityByName[r.from], b = cityByName[r.to], t = r.value / vmax;
+    const col = cA.clone().lerp(cB, t);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: col }, uHead: { value: C('#ffffff') }, uTime: { value: 0 }, uSpeed: { value: 0.18 + rnd() * 0.14 },
+        uOffset: { value: rnd() }, uLen: { value: 0.28 }, uBase: { value: themeKey === 'satellite' ? 0.25 : 0.14 } },
+      vertexShader: FLY_VS, fragmentShader: FLY_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(arcCurve(a, b), 96, 0.22 + t * 0.38, 5, false), mat);
+    tube.userData.route = r; g.add(tube); S.flylines.push(tube);
+  }
+  S.layers.flylines = g; globe.add(g);
+}
+function buildCities() {
+  const g = new THREE.Group(), labels = new THREE.Group(), plane = new THREE.PlaneGeometry(1, 1);
+  S.cityObjs = []; S.ripples = [];
+  CITIES.forEach((c, i) => {
+    const n = ll2v(c.lng, c.lat, 1), color = C(c.hub ? THEME.highlight : THEME.accent[0]);
+    const rip = new THREE.Mesh(plane, new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: color }, uTime: { value: 0 }, uPhase: { value: (i * 0.37) % 1 } },
+      vertexShader: FLY_VS, fragmentShader: RIPPLE_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    const s = c.hub ? 9 : 5.5; rip.scale.set(s, s, 1);
+    rip.position.copy(n).multiplyScalar(R + 0.7); rip.lookAt(n.clone().multiplyScalar(R * 2));
+    rip.userData.city = c;
+    const spikeH = c.hub ? 7 : 3.5;
+    const spike = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.35, spikeH, 6).translate(0, spikeH / 2, 0), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
+    spike.position.copy(n).multiplyScalar(R); spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+    g.add(rip, spike); S.ripples.push(rip);
+    const el = document.createElement('div'); el.className = 'city-label' + (c.hub ? ' hub' : ''); el.textContent = c.name;
+    const lb = new CSS2DObject(el); lb.position.copy(n).multiplyScalar(R + spikeH + 1.5); labels.add(lb);
+    S.cityObjs.push({ c, n, rip, el, lb });
+  });
+  S.layers.cities = g; S.layers.labels = labels; globe.add(g, labels);
+}
+
+function buildGlobe() {
+  clearGroup(globe); S.highlight = null; S.hoverCountry = -1;
+  let style = GLOBE_STYLE[themeKey] || 'dots';
+  if (style === 'texture' && !S.textures) style = 'dots';
+  buildBase(style);
+  if (style !== 'texture') buildDots(style);
+  buildBorders(style); buildHighlight(); buildAtmosphere(style); buildFlylines(); buildCities();
+  applyToggles();
+}
+
+/** Sub-solar point from current UTC time → world-space sun direction (for day/night). */
+function sunDirection(date = new Date()) {
+  const doy = (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 0)) / 864e5;
+  const decl = -23.44 * Math.cos(2 * Math.PI * (doy + 10) / 365);
+  const lng = (12 - (date.getUTCHours() + date.getUTCMinutes() / 60)) * 15;
+  return ll2v(lng, decl, 1);
+}
+
+/* =============================================================================
+ * UI PANELS
+ * ===========================================================================*/
+const $ = id => document.getElementById(id);
+function updatePanels() {
+  const total = S.routes.reduce((s, r) => s + r.value, 0), vmax = Math.max(...S.routes.map(r => r.value));
+  $('kCity').textContent = CITIES.length; $('kRoute').textContent = S.routes.length; $('kFlow').textContent = fmt(total);
+  const cA = C(THEME.accent[0]), cB = C(THEME.accent[2]);
+  $('routes').innerHTML = [...S.routes].sort((a, b) => b.value - a.value).slice(0, 8).map(r =>
+    `<li><i style="color:#${cA.clone().lerp(cB, r.value / vmax).getHexString(THREE.SRGBColorSpace)}"></i><span>${r.from}<b>⇄</b>${r.to}</span><em>${fmt(r.value)}</em></li>`).join('');
+  $('rampBar').style.background = `linear-gradient(90deg,${THEME.accent[0]},${THEME.accent[2]})`;
+  $('lgHub').style.cssText += `;background:${THEME.highlight};box-shadow:0 0 8px ${THEME.highlight}`;
+  $('lgCity').style.background = THEME.accent[0];
+  $('lgLine').style.background = `linear-gradient(90deg,transparent,${THEME.accent[0]},#fff)`;
+}
+function applyToggles() {
+  const L = S.layers;
+  controls.autoRotate = $('tRotate').checked && !userBusy;
+  if (L.flylines) L.flylines.visible = $('tLines').checked;
+  if (L.labels) L.labels.visible = $('tLabels').checked;
+  if (L.borders) L.borders.visible = $('tBorders').checked;
+}
+let toastTimer;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 4000); }
+
+/* =============================================================================
+ * THEME APPLY (live rebuild)
+ * ===========================================================================*/
+async function applyTheme(key) {
+  THEME = THEMES[key]; themeKey = key;
+  applyThemeCSS(THEME);
+  if (scene.background?.isTexture) scene.background.dispose();
+  scene.background = makeBackground(THEME);
+  ambient.color.set(THEME.lights.ambient[0]); ambient.intensity = THEME.lights.ambient[1];
+  sun.color.set(THEME.lights.directional[0]); sun.intensity = THEME.lights.directional[1];
+  stars.material.uniforms.uColor.value.set(key === 'hologram' ? THEME.accent[1] : '#ffffff');
+  const bp = THEME.postfx?.bloom; bloomOn = !!bp;
+  if (bp) { bloom.strength = bp.strength * 0.5; bloom.radius = Math.min(0.5, bp.radius); bloom.threshold = Math.max(0.25, bp.threshold); }
+  document.querySelectorAll('#themeChips button').forEach(b => b.classList.toggle('on', b.dataset.key === key));
+  if (GLOBE_STYLE[key] === 'texture' && !S.textures) await loadTextures();
+  if (S.topo) { buildGlobe(); updatePanels(); }
+}
+
+/* =============================================================================
+ * DATA LOADING
+ * ===========================================================================*/
+async function loadTextures() {
+  $('loadingText').textContent = '正在加载地球卫星贴图…'; $('loading').classList.remove('hide');
+  try {
+    const loader = new THREE.TextureLoader(); loader.setCrossOrigin('anonymous');
+    const [day, night] = await Promise.all([loader.loadAsync(CONFIG.textures.day), loader.loadAsync(CONFIG.textures.night)]);
+    [day, night].forEach(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); });
+    S.textures = { day, night };
+  } catch (e) { console.warn('[3dmap] texture load failed', e); toast('卫星贴图加载失败，已回退为点阵地球'); }
+  if (S.topo) $('loading').classList.add('hide');
+}
+async function loadWorld() {
+  $('error').hidden = true; $('loading').classList.remove('hide'); $('loadingText').textContent = '正在加载世界地图数据…';
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(CONFIG.worldUrl, { signal: ctrl.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    S.topo = await res.json();
+    S.countries = topojson.feature(S.topo, S.topo.objects.countries);
+    buildCountryCanvas();
+    buildGlobe(); updatePanels();
+    $('loading').classList.add('hide');
+  } catch (e) {
+    console.warn('[3dmap] world load failed', e);
+    $('errMsg').textContent = `${e.name === 'AbortError' ? '请求超时' : e.message}。请检查网络（cdn.jsdelivr.net）后重试。`;
+    $('error').hidden = false; $('loading').classList.add('hide');
+  } finally { clearTimeout(timer); }
+}
+
+/* =============================================================================
+ * INTERACTION
+ * ===========================================================================*/
+const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(-9, -9), tooltip = $('tooltip');
+let lastEvt = null, pointerDirty = false, userBusy = false, idleTimer;
+controls.addEventListener('start', () => { userBusy = true; clearTimeout(idleTimer); applyToggles(); });
+controls.addEventListener('end', () => { idleTimer = setTimeout(() => { userBusy = false; applyToggles(); }, 2500); });
+renderer.domElement.addEventListener('pointermove', e => { pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); lastEvt = e; pointerDirty = true; });
+renderer.domElement.addEventListener('pointerleave', () => { pointer.set(-9, -9); lastEvt = null; pointerDirty = true; });
+
+function pick() {
+  if (!S.base) return;
+  raycaster.setFromCamera(pointer, camera);
+  const cityHit = raycaster.intersectObjects(S.ripples, false)[0];
+  const baseHit = raycaster.intersectObject(S.base, false)[0];
+  let html = null, ci = -1;
+  if (cityHit && (!baseHit || cityHit.distance < baseHit.distance + 2)) {
+    const c = cityHit.object.userData.city, rs = S.routes.filter(r => r.from === c.name || r.to === c.name);
+    html = `<h4>${c.name}${c.hub ? ' · 枢纽' : ''}</h4><div class="row">通航航线<b>${rs.length} 条</b></div><div class="row">周航班<b>${fmt(rs.reduce((s, r) => s + r.value, 0))}</b></div>`;
+  } else if (baseHit) {
+    const [lng, lat] = v2ll(baseHit.point.clone().applyMatrix4(globe.matrixWorld.clone().invert()));
+    ci = countryAt(lng, lat);
+    if (ci >= 0) {
+      const f = S.countries.features[ci], nm = f.properties.name;
+      html = `<h4>${ZH[nm] || nm}</h4><div class="row">英文名<b>${nm}</b></div><div class="row">贸易指数<b>${fmt(COUNTRY_VALUE(f.id))}</b></div><div class="row">经纬度<b>${lng.toFixed(1)}, ${lat.toFixed(1)}</b></div>`;
+    }
+  }
+  if (ci !== S.hoverCountry) { S.hoverCountry = ci; drawHighlight(ci); }
+  renderer.domElement.style.cursor = html ? 'pointer' : 'grab';
+  if (html && lastEvt) { tooltip.innerHTML = html; tooltip.style.left = lastEvt.clientX + 'px'; tooltip.style.top = lastEvt.clientY + 'px'; tooltip.classList.add('show'); }
+  else tooltip.classList.remove('show');
+}
+
+['tRotate', 'tLines', 'tLabels', 'tBorders'].forEach(id => $(id).addEventListener('change', applyToggles));
+$('retryBtn').addEventListener('click', loadWorld);
+$('themeChips').innerHTML = Object.entries(THEMES).map(([k, t]) =>
+  `<button data-key="${k}"><s style="background:linear-gradient(135deg,${t.accent[0]},${t.accent[1]})"></s>${t.label}</button>`).join('');
+$('themeChips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) applyTheme(b.dataset.key); });
+const tick = () => { $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); }; tick(); setInterval(tick, 1000);
+
+function onResize() {
+  const w = innerWidth, h = innerHeight, pr = Math.min(window.devicePixelRatio, 2);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pr); renderer.setSize(w, h); composer.setPixelRatio(pr); composer.setSize(w, h); labelRenderer.setSize(w, h);
+  stars.material.uniforms.uPR.value = pr;
+}
+addEventListener('resize', onResize);
+
+/* =============================================================================
+ * ANIMATE
+ * ===========================================================================*/
+const timer = new THREE.Timer(); timer.connect(document);   // Timer replaces deprecated Clock
+let elapsed = 0, rafId = null;
+const easeOut = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+const camStart = camera.position.clone(), camEnd = ll2v(...CONFIG.camera.lookAt, CONFIG.camera.distance);
+const camDir = new THREE.Vector3();
+
+function frame() {
+  rafId = requestAnimationFrame(frame);
+  timer.update(); const dt = Math.min(timer.getDelta(), 0.25); elapsed += dt;
+  if (elapsed < 2.6) camera.position.lerpVectors(camStart, camEnd, easeOut(elapsed / 2.5));
+  stars.material.uniforms.uTime.value = elapsed;
+  for (const f of S.flylines) f.material.uniforms.uTime.value = elapsed;
+  for (const r of S.ripples) r.material.uniforms.uTime.value = elapsed;
+  const bu = S.base?.material.uniforms; if (bu?.uTime) bu.uTime.value = elapsed;
+  // hide labels on the far hemisphere
+  camDir.copy(camera.position).normalize();
+  for (const o of S.cityObjs) { const vis = o.n.dot(camDir) > 0.18; o.el.style.opacity = vis ? 1 : 0; }
+  if (pointerDirty || controls.autoRotate) { pointerDirty = false; if (lastEvt) pick(); }
+  controls.update();
+  if (bloomOn) composer.render(); else renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cancelAnimationFrame(rafId); rafId = null; }
+  else if (!rafId) { timer.reset?.(); frame(); }
+});
+
+/* ---------- boot ---------- */
+await applyTheme(CONFIG.defaultTheme);
+frame();
+loadWorld();
+</script>
+</body>
+</html>

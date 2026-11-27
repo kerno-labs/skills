@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+  lowpoly-isometric-island.html — 低多边形等距岛屿地图 (3dmap skill template)
+================================================================================
+  PURPOSE
+    A showcase stylized map: a procedurally generated (seeded noise) low-poly
+    island diorama viewed through an OrthographicCamera at the classic
+    isometric angle. Flat-shaded terrain with biome colors (sand / grass /
+    forest / rock / snow), animated low-poly water with depth-tinted shallows
+    and shore foam, instanced trees, a village, a lighthouse with a rotating
+    beam, a sailing boat, drifting clouds with soft shadows, and location pins
+    with Chinese labels that pop on hover; click a pin / the ground to focus.
+
+  HOW TO CUSTOMIZE
+    - CONFIG  : seed, island size/resolution, counts (trees, houses, clouds),
+                camera framing (frustum, zoom limits), auto-rotate, title text.
+                URL params also work: ?seed=123&theme=toon
+    - THEME   : THEMES holds tokens copied verbatim from themes/themes.json
+                (low-poly, toon, forest-nature, sunset-warm). THEME_EXT adds
+                template-specific tokens per theme (biome palette, roof/wall
+                colors, sun direction, `night` = window/lighthouse glow).
+                Add a theme = add both entries; the switcher picks it up.
+    - DATA    : PLACES = the pin list (name, icon, type, desc). Each pin is
+                auto-placed by a `find` rule on the generated terrain
+                (peak / coast / flat village / forest / beach). To use your own
+                coordinates set `at: [x, z]` on a place.
+    - CAMERA  : ISO_POLAR fixes the classic isometric elevation (35.264°);
+                controls only rotate around Y, zoom = camera.zoom, pan = right
+                drag. focusTo(point, zoom) animates the camera.
+
+  KEY FUNCTIONS
+    islandHeight(x,z)   height field (domain-warped fbm × radial island mask)
+    buildTerrain(ctx)   flat-shaded triangle soup + side walls, heightAt()
+    buildWater(ctx)     animated wave grid, depth-tinted vertex colors
+    buildTrees/Houses/Lighthouse/Boat/Clouds/Pins(ctx)
+    buildWorld(seed)    (re)creates everything; disposeWorld() frees GPU memory
+    setTheme(key)       restyles UI + lights + rebuilds world with same seed
+    focusTo(v3, zoom)   animated camera focus;  loop()  render loop
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>云栖岛 · 低多边形等距岛屿地图</title>
+<style>
+  :root {
+    --fg: #2b3a55; --panel: rgba(255,255,255,.55); --panel-border: rgba(255,255,255,.75);
+    --shadow: 0 10px 40px rgba(30,60,90,.18); --accent: #ff7a59; --hl: #ffcf33;
+    --font: 'PingFang SC','Microsoft YaHei',sans-serif; --muted: rgba(43,58,85,.65);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: var(--font); color: var(--fg); background: #bfe6ff; }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; outline: none; }
+  .panel {
+    position: fixed; z-index: 10; background: var(--panel); color: var(--fg);
+    backdrop-filter: blur(16px) saturate(1.5); -webkit-backdrop-filter: blur(16px) saturate(1.5);
+    border: 1px solid var(--panel-border); border-radius: 18px; box-shadow: var(--shadow);
+    transition: background .4s, color .4s, border-color .4s;
+  }
+  /* ---- title ---- */
+  #title { top: 20px; left: 20px; padding: 16px 20px 14px; min-width: 260px; }
+  #title h1 { margin: 0; font-size: 26px; letter-spacing: 2px; display: flex; align-items: center; gap: 10px; }
+  #title h1 .logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 19px;
+    background: linear-gradient(135deg, var(--hl), var(--accent)); box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+  #title .sub { margin-top: 4px; font-size: 12px; color: var(--muted); letter-spacing: 1px; }
+  #title .stats { display: flex; gap: 14px; margin-top: 12px; }
+  #title .stat b { display: block; font-size: 18px; }
+  #title .stat span { font-size: 11px; color: var(--muted); }
+  .badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: middle;
+    background: var(--accent); color: #fff; letter-spacing: 1px; font-weight: 600; }
+  /* ---- theme switcher ---- */
+  #themes { top: 20px; right: 20px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #themes .lbl { font-size: 11px; color: var(--muted); padding: 0 6px 2px; letter-spacing: 1px; }
+  #themes button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 8px; border-radius: 12px;
+    font-size: 13px; transition: background .2s, transform .2s; }
+  #themes button:hover { background: rgba(127,127,127,.15); transform: translateX(-2px); }
+  #themes button.on { background: rgba(127,127,127,.22); font-weight: 700; }
+  #themes .sw { width: 22px; height: 22px; border-radius: 7px; border: 2px solid rgba(255,255,255,.8); box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+  /* ---- legend ---- */
+  #legend { left: 20px; bottom: 20px; padding: 14px 16px; font-size: 12px; }
+  #legend h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; }
+  #legend .row { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+  #legend .chip { width: 14px; height: 14px; border-radius: 4px; transform: rotate(45deg) scale(.85); box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  #legend .note { margin-top: 8px; font-size: 11px; color: var(--muted); }
+  /* ---- controls ---- */
+  #controls { right: 20px; bottom: 20px; padding: 12px; display: flex; gap: 8px; align-items: center; }
+  #controls button { all: unset; cursor: pointer; padding: 9px 14px; border-radius: 12px; font-size: 13px; font-weight: 600;
+    background: rgba(127,127,127,.14); transition: transform .15s, background .2s; white-space: nowrap; }
+  #controls button:hover { transform: translateY(-2px); background: rgba(127,127,127,.24); }
+  #controls button.primary { background: linear-gradient(135deg, var(--hl), var(--accent)); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  #controls .seed { font-size: 11px; color: var(--muted); padding: 0 4px; font-variant-numeric: tabular-nums; }
+  #hint { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--muted); z-index: 5;
+    letter-spacing: 1px; pointer-events: none; text-shadow: 0 1px 0 rgba(255,255,255,.2); }
+  /* ---- pins ---- */
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 8; }
+  .pin-label { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; will-change: transform; }
+  .pin-inner { transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; }
+  .pin-name { display: flex; align-items: center; gap: 5px; padding: 5px 11px 5px 7px; border-radius: 999px; font-size: 13px; font-weight: 700;
+    background: var(--panel); border: 1px solid var(--panel-border); box-shadow: var(--shadow); white-space: nowrap;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: transform .25s cubic-bezier(.3,1.6,.5,1); }
+  .pin-name i { font-style: normal; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; font-size: 13px; background: var(--c); }
+  .pin-card { margin-bottom: 6px; width: 220px; padding: 12px 14px; border-radius: 14px; font-size: 12px; line-height: 1.6;
+    background: var(--panel); border: 1px solid var(--panel-border); box-shadow: var(--shadow);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    opacity: 0; transform: translateY(8px) scale(.85); transform-origin: 50% 100%; pointer-events: none; max-height: 0; overflow: hidden;
+    transition: opacity .25s, transform .3s cubic-bezier(.3,1.6,.5,1), max-height .3s; order: -1; }
+  .pin-card .t { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
+  .pin-card .ty { font-size: 11px; color: #fff; background: var(--c); padding: 1px 7px; border-radius: 999px; margin-left: 6px; font-weight: 600; }
+  .pin-card .kv { display: flex; justify-content: space-between; border-top: 1px dashed rgba(127,127,127,.3); padding-top: 4px; margin-top: 4px; }
+  .pin-card .kv b { font-variant-numeric: tabular-nums; }
+  .pin-label.hover .pin-card, .pin-label.sel .pin-card { opacity: 1; transform: none; max-height: 220px; }
+  .pin-label.hover .pin-name, .pin-label.sel .pin-name { transform: scale(1.12); }
+  .pin-label.hover, .pin-label.sel { z-index: 3; }
+  /* ---- tooltip ---- */
+  #tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 7px 11px; border-radius: 10px; font-size: 12px;
+    background: var(--panel); border: 1px solid var(--panel-border); box-shadow: var(--shadow); color: var(--fg);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: 0; transition: opacity .15s; white-space: nowrap; }
+  #tooltip .dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
+  /* ---- loading / error ---- */
+  #loading, #error { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: linear-gradient(#d9f1ff, #9fd3f5);
+    transition: opacity .6s; color: #2b3a55; }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  #loading .box { text-align: center; letter-spacing: 2px; }
+  #loading .spinner { width: 56px; height: 56px; margin: 0 auto 16px; position: relative; }
+  #loading .spinner div { position: absolute; inset: 0; border-radius: 12px; background: #8bd16a; animation: hop 1.2s infinite ease-in-out; transform: rotate(45deg); }
+  #loading .spinner div:nth-child(2) { background: #4fb3e8; animation-delay: -.4s; inset: 10px; }
+  #loading .spinner div:nth-child(3) { background: #ffcf33; animation-delay: -.8s; inset: 20px; }
+  @keyframes hop { 0%,100% { transform: rotate(45deg) translateY(0); } 50% { transform: rotate(45deg) translateY(-8px) scale(.9); } }
+  #error { display: none; background: linear-gradient(#fff3f0, #ffd9cf); }
+  #error.show { display: grid; }
+  #error .box { max-width: 460px; padding: 26px 30px; border-radius: 18px; background: rgba(255,255,255,.75); box-shadow: 0 10px 40px rgba(0,0,0,.12); }
+  #error h2 { margin: 0 0 8px; color: #c0392b; }
+  #error button { margin-top: 14px; padding: 8px 18px; border: 0; border-radius: 10px; background: #ff7a59; color: #fff; font-weight: 700; cursor: pointer; }
+  @media (max-width: 760px) { #legend, #hint { display: none; } #title { min-width: 0; } #themes { top: auto; bottom: 86px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="labels"></div>
+<div id="tooltip"></div>
+
+<div id="title" class="panel">
+  <h1><span class="logo">🏝️</span><span id="titleText">云栖岛</span><span class="badge">示例数据</span></h1>
+  <div class="sub">低多边形等距岛屿 · Low-Poly Isometric Island</div>
+  <div class="stats">
+    <div class="stat"><b id="stTrees">0</b><span>树木</span></div>
+    <div class="stat"><b id="stHouses">0</b><span>房屋</span></div>
+    <div class="stat"><b id="stPeak">0</b><span>最高海拔 (米)</span></div>
+    <div class="stat"><b id="stLand">0%</b><span>陆地占比</span></div>
+  </div>
+</div>
+
+<div id="themes" class="panel"><div class="lbl">主题风格</div></div>
+
+<div id="legend" class="panel">
+  <h3>地貌图例</h3>
+  <div id="legendRows"></div>
+  <div class="note">程序化生成 · 种子随机地形 · 示例数据</div>
+</div>
+
+<div id="controls" class="panel">
+  <span class="seed">种子 <b id="seedText">—</b></span>
+  <button id="btnRegen" class="primary">🎲 重新生成</button>
+  <button id="btnRotate">⏸ 自动旋转</button>
+  <button id="btnReset">⟲ 重置视角</button>
+</div>
+<div id="hint">左键拖拽旋转 · 滚轮缩放 · 右键平移 · 点击地标聚焦</div>
+
+<div id="loading"><div class="box"><div class="spinner"><div></div><div></div><div></div></div>正在生成岛屿…</div></div>
+<div id="error"><div class="box"><h2>地图加载失败</h2><div class="msg">未知错误</div><button onclick="location.reload()">重新加载</button></div></div>
+
+<!-- Loading guard: shows a friendly error if the CDN modules never arrive. -->
+<script>
+  window.__mapFail = function (msg) {
+    var l = document.getElementById('loading'); if (l) l.classList.add('hidden');
+    var e = document.getElementById('error'); e.querySelector('.msg').textContent = msg; e.classList.add('show');
+  };
+  setTimeout(function () {
+    if (!window.__MAP_READY) window.__mapFail('加载超时：无法从 CDN（cdn.jsdelivr.net）获取 three.js，请检查网络后刷新。');
+  }, 20000);
+</script>
+
+<script type="module" onerror="window.__mapFail('模块加载失败：无法从 CDN 获取 three.js（请检查网络 / 代理）。')">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OutlineEffect } from 'three/addons/effects/OutlineEffect.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* =============================================================================
+   CONFIG
+============================================================================= */
+const params = new URLSearchParams(location.search);
+const CONFIG = {
+  seed: Number(params.get('seed')) || 20261127,
+  theme: params.get('theme') || 'low-poly',
+  title: '云栖岛',
+  size: 96,            // world units, square diorama edge length
+  segments: 72,        // terrain grid resolution (72 → ~10k triangles)
+  waterSegments: 60,
+  maxHeight: 17,       // tallest peak (world units); 1 unit ≈ 60 m in labels
+  baseDepth: -9,       // bottom of the diorama block
+  metersPerUnit: 60,
+  treeCount: 620,
+  houseCount: 12,
+  cloudCount: 8,
+  frustum: 110,        // vertical size of the ortho view at zoom 1
+  minZoom: 0.6, maxZoom: 5,
+  autoRotate: true,
+  light: { ambient: 1.0, hemi: 1.3, sun: 2.4 },  // multipliers on theme intensities (physically-based lights)
+  bloomThresholdMin: 0.72,                      // lit scene → keep bloom on emissive bits only
+};
+
+/* =============================================================================
+   THEME  — tokens copied from themes/themes.json + template extension
+============================================================================= */
+const THEMES = {
+  'low-poly': {
+    label: '低多边形卡通', family: ['stylized'], background: '#bfe6ff', backgroundGradient: ['#d9f1ff', '#9fd3f5'],
+    fog: { color: '#bfe6ff', near: 60, far: 220 },
+    land: { top: '#8bd16a', side: '#c9a46a', flatShading: true, roughness: 1 }, water: '#4fb3e8',
+    border: { color: '#ffffff', glow: null, width: 1 }, highlight: '#ffcf33',
+    accent: ['#ff7a59', '#ffcf33', '#5ec2ff', '#8bd16a'], ramp: ['#e8f5c8', '#bfe39a', '#8bd16a', '#56a845', '#2f7a35'],
+    lights: { ambient: ['#ffffff', 0.6], directional: ['#fff4d6', 1.3], hemisphere: ['#bfe6ff', '#8a6d3b', 0.5] },
+    postfx: { softShadows: true }, effects: ['clouds', 'water'],
+    font: { family: "'Baloo 2','PingFang SC',sans-serif", color: '#2b3a55' },
+  },
+  'toon': {
+    label: '卡通描边', family: ['stylized', 'dataviz'], background: '#fff6e5', backgroundGradient: ['#fffaf0', '#ffe9c4'],
+    fog: null, land: { top: '#ffd27a', side: '#e8a74a', toon: true, outline: '#3a2a1a' },
+    border: { color: '#3a2a1a', glow: null, width: 2.5 }, highlight: '#ff5d73',
+    accent: ['#ff5d73', '#4ecdc4', '#ffe66d', '#5f6caf'], ramp: ['#fff1c1', '#ffd27a', '#ffa94d', '#ff7b54', '#e8505b'],
+    lights: { ambient: ['#ffffff', 0.7], directional: ['#ffffff', 1.0] },
+    postfx: { outline: true }, effects: [],
+    font: { family: "'ZCOOL KuaiLe','Comic Sans MS',sans-serif", color: '#3a2a1a' },
+  },
+  'forest-nature': {
+    label: '自然生态', family: ['dataviz', 'geo', 'stylized'], background: '#eef5ec', backgroundGradient: ['#f6fbf4', '#dce9d6'],
+    fog: { color: '#eef5ec', near: 100, far: 400 },
+    land: { top: '#cfe3c3', side: '#8aa77a', roughness: 0.9 }, water: '#a9d4e6',
+    border: { color: '#4f7a4a', glow: null, width: 1 }, highlight: '#e07a2f',
+    accent: ['#2e7d32', '#e07a2f', '#1e88e5', '#fbc02d'], ramp: ['#f1f8e9', '#c5e1a5', '#8bc34a', '#558b2f', '#1b5e20'],
+    lights: { ambient: ['#ffffff', 0.7], directional: ['#fff8e1', 1.0] },
+    postfx: { softShadows: true }, effects: ['clouds'],
+    font: { family: "'Nunito','PingFang SC',sans-serif", color: '#1b3a1b' },
+  },
+  'sunset-warm': {
+    label: '日落暖调', family: ['dataviz', 'geo', 'globe'], background: '#1e1126', backgroundGradient: ['#3a1c3f', '#120a18'],
+    fog: { color: '#2a1530', near: 80, far: 380 },
+    land: { top: '#3d2140', side: '#24122a', opacity: 0.95 },
+    border: { color: '#ff9e64', glow: '#ff6b6b', width: 1.4 }, highlight: '#ffe29a',
+    accent: ['#ff9e64', '#ff6b6b', '#ffe29a', '#c77dff'], ramp: ['#3d1e4a', '#7a2e5a', '#c4455d', '#ff7b54', '#ffd27a'],
+    lights: { ambient: ['#ff9e9e', 0.5], directional: ['#ffcf99', 1.1] },
+    postfx: { bloom: { strength: 0.9, radius: 0.5, threshold: 0.2 } }, effects: ['borderFlow', 'particles'],
+    font: { family: "'Inter','PingFang SC',sans-serif", color: '#ffe9d6' },
+  },
+};
+// Template-specific tokens (not in themes.json): biome palette, props, sun, night glow.
+const THEME_EXT = {
+  'low-poly': {
+    biomes: { deep: '#1f6fa8', seabed: '#d9c38c', sand: '#f6dd9b', grass: '#8bd16a', forest: '#4f9e47', rock: '#a69788', snow: '#ffffff', soil: '#c9a46a', soilDark: '#8a6a3e', foam: '#ffffff' },
+    trees: ['#4f9e47', '#3f8a3c', '#62b04f', '#2f7a35'], roundTrees: ['#8bd16a', '#a8d65a', '#ffb347', '#6cc05a'],
+    roofs: ['#ff7a59', '#ffcf33', '#5ec2ff', '#e8505b'], walls: ['#fff8ec', '#ffeccc', '#f3efe6'],
+    cloud: '#ffffff', sunDir: [55, 85, 30], night: 0, waterOpacity: 0.84, glow: 'rgba(255,255,255,.55)',
+  },
+  'toon': {
+    biomes: { deep: '#2a9d9a', seabed: '#ffe0a3', sand: '#ffe6a6', grass: '#9ad66b', forest: '#4caf6a', rock: '#c2a58a', snow: '#fffaf0', soil: '#e8a74a', soilDark: '#b8742e', foam: '#ffffff' },
+    trees: ['#4caf6a', '#3d9b5c', '#5fc27a'], roundTrees: ['#9ad66b', '#ffe66d', '#ff9f6b'],
+    roofs: ['#ff5d73', '#4ecdc4', '#ffe66d', '#5f6caf'], walls: ['#fffaf0', '#fff1c1'],
+    cloud: '#ffffff', sunDir: [50, 90, 40], night: 0, waterOpacity: 0.9, water: '#4ecdc4', glow: 'rgba(255,255,255,.6)',
+  },
+  'forest-nature': {
+    biomes: { deep: '#4f8fb0', seabed: '#d6ceb0', sand: '#ebe0bd', grass: '#a5c98b', forest: '#4f7f35', rock: '#918d80', snow: '#f6fbf4', soil: '#8aa77a', soilDark: '#5d7552', foam: '#f6fbf4' },
+    trees: ['#3f6f2a', '#558b2f', '#2e5e22', '#1b5e20'], roundTrees: ['#8bc34a', '#7cb342', '#c5e1a5', '#fbc02d'],
+    roofs: ['#e07a2f', '#8d6e63', '#2e7d32', '#1e88e5'], walls: ['#fffdf5', '#f1f8e9'],
+    cloud: '#ffffff', sunDir: [60, 80, 20], night: 0, waterOpacity: 0.86, glow: 'rgba(255,255,255,.7)',
+  },
+  'sunset-warm': {
+    biomes: { deep: '#3b2160', seabed: '#7a4a5a', sand: '#f0b07e', grass: '#b58a5a', forest: '#5e5a3c', rock: '#8a5e6a', snow: '#ffe2cc', soil: '#7a3d52', soilDark: '#3d1e3a', foam: '#ffd6b8' },
+    trees: ['#4f5a34', '#5e6b3a', '#3d4a2c'], roundTrees: ['#c77d4f', '#d9925a', '#8a6a3a', '#ff9e64'],
+    roofs: ['#ff6b6b', '#c77dff', '#ff9e64', '#ffe29a'], walls: ['#ffe9d6', '#f5c6a5'],
+    cloud: "#ffb4a2", sunDir: [-75, 30, 45], night: 1, lightBoost: 1.5, waterOpacity: 0.86, water: "#b0609a", glow: 'rgba(255,140,90,.35)',
+  },
+};
+let THEME_KEY = THEMES[CONFIG.theme] ? CONFIG.theme : 'low-poly';
+let THEME = THEMES[THEME_KEY];
+const EXT = () => THEME_EXT[THEME_KEY];
+const BIOME_LABEL = { sand: '沙滩', grass: '草地', forest: '森林', rock: '岩石', snow: '雪山', seabed: '浅海' };
+
+/* =============================================================================
+   DATA — seeded RNG, noise, places (示例数据)
+============================================================================= */
+function mulberry32(a) {
+  return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** Seeded 2D simplex noise, returns ~[-1, 1]. */
+function createNoise2D(rng) {
+  const p = new Uint8Array(256); for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  const perm = new Uint8Array(512); for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const G = [[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+  const F2 = 0.5 * (Math.sqrt(3) - 1), G2 = (3 - Math.sqrt(3)) / 6;
+  return (xin, yin) => {
+    const s = (xin + yin) * F2, i = Math.floor(xin + s), j = Math.floor(yin + s), t = (i + j) * G2;
+    const x0 = xin - (i - t), y0 = yin - (j - t); const i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
+    const x1 = x0 - i1 + G2, y1 = y0 - j1 + G2, x2 = x0 - 1 + 2 * G2, y2 = y0 - 1 + 2 * G2;
+    const ii = i & 255, jj = j & 255; let n = 0, tt, g;
+    tt = 0.5 - x0 * x0 - y0 * y0; if (tt > 0) { g = G[perm[ii + perm[jj]] & 7]; tt *= tt; n += tt * tt * (g[0] * x0 + g[1] * y0); }
+    tt = 0.5 - x1 * x1 - y1 * y1; if (tt > 0) { g = G[perm[ii + i1 + perm[jj + j1]] & 7]; tt *= tt; n += tt * tt * (g[0] * x1 + g[1] * y1); }
+    tt = 0.5 - x2 * x2 - y2 * y2; if (tt > 0) { g = G[perm[ii + 1 + perm[jj + 1]] & 7]; tt *= tt; n += tt * tt * (g[0] * x2 + g[1] * y2); }
+    return 70 * n;
+  };
+}
+const fbm = (noise, x, y, oct = 4) => { let a = 1, f = 1, s = 0, n = 0; for (let i = 0; i < oct; i++) { s += a * noise(x * f, y * f); n += a; a *= 0.5; f *= 2; } return s / n; };
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/** Places to pin. `find` picks a spot on the generated terrain; set `at:[x,z]` to force one. */
+const PLACES = [
+  { key: 'peak',       find: 'peak',       name: '云巅雪峰', icon: '🏔️', type: '自然景观', desc: '全岛最高点，峰顶常年积雪，晴天可远眺整片海域。' },
+  { key: 'lighthouse', find: 'lighthouse', name: '望海灯塔', icon: '🗼', type: '地标建筑', desc: '百年红白条纹灯塔，夜间旋转光束为归港渔船指引方向。' },
+  { key: 'village',    find: 'village',    name: '渔歌村',   icon: '🏘️', type: '村落',     desc: '岛上唯一的村落，以清晨海鲜集市和手工渔网闻名。' },
+  { key: 'forest',     find: 'forest',     name: '松涛林场', icon: '🌲', type: '森林公园', desc: '茂密针叶林，林间步道与露营地深受徒步者喜爱。' },
+  { key: 'beach',      find: 'beach',      name: '金沙湾',   icon: '🏖️', type: '海滩',     desc: '细软金色沙滩与浅蓝海水，日落时分最为迷人。' },
+];
+
+/**
+ * Island height field (world units):
+ *   coast plateau (domain-warped radial mask) + rolling fbm hills + a ridged mountain massif
+ *   placed toward the back (-x,-z) so it does not hide the island from the default iso view.
+ */
+function islandHeight(x, z, noise) {
+  const S = CONFIG.size, R = S * 0.5;
+  const wx = x + noise(x * 0.022 + 100, z * 0.022) * 10, wz = z + noise(x * 0.022, z * 0.022 + 100) * 10;
+  const d = Math.hypot(wx, wz * 1.08) / R;
+  const coast = 1 - smoothstep(0.5, 1.0, d);
+  const e = fbm(noise, x * 0.05 + 7, z * 0.05 - 3, 4) * 0.5 + 0.5;
+  const ridge = 1 - Math.abs(noise(x * 0.07 + 50, z * 0.07 - 30));
+  const mcx = -S * 0.11 + noise(3.3, 7.7) * S * 0.08, mcz = -S * 0.1 + noise(9.1, 1.3) * S * 0.08;
+  const dm = Math.hypot(wx - mcx, wz - mcz) / (R * 0.62);
+  const mount = Math.pow(1 - smoothstep(0, 1, dm), 1.5) * (0.5 + 0.5 * ridge) * 16;
+  const h = -6.2 + coast * 7.3 + coast * e * e * 4.5 + mount * coast;
+  return Math.max(CONFIG.baseDepth + 2.5, h);
+}
+
+/* =============================================================================
+   SCENE — renderer, camera (isometric ortho), controls, lights, post-fx
+============================================================================= */
+const container = document.getElementById('app');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+} catch (e) { window.__mapFail('当前浏览器不支持 WebGL，无法渲染 3D 地图。'); throw e; }
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;          // PCFSoftShadowMap is deprecated since r186
+renderer.toneMapping = THREE.NeutralToneMapping;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const ISO_POLAR = Math.acos(1 / Math.sqrt(3));          // 54.7356° from +Y = classic isometric (35.264° elevation)
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
+const HOME = { target: new THREE.Vector3(0, -1, 0), azimuth: Math.PI / 4, zoom: 1 };
+function placeCamera(target, azimuth) { camera.position.setFromSphericalCoords(400, ISO_POLAR, azimuth).add(target); camera.lookAt(target); }
+placeCamera(HOME.target, HOME.azimuth);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(HOME.target);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minPolarAngle = controls.maxPolarAngle = ISO_POLAR;   // lock the iso elevation, allow Y rotation
+controls.minZoom = CONFIG.minZoom; controls.maxZoom = CONFIG.maxZoom;
+controls.autoRotate = CONFIG.autoRotate; controls.autoRotateSpeed = 0.35;
+controls.zoomToCursor = true;
+
+const hemi = new THREE.HemisphereLight();
+const amb = new THREE.AmbientLight();
+const sun = new THREE.DirectionalLight();
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -78, right: 78, top: 78, bottom: -78, near: 1, far: 420 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05; sun.shadow.radius = 3;
+scene.add(hemi, amb, sun, sun.target);
+
+// Post-fx paths: plain | bloom (EffectComposer) | outline (OutlineEffect for toon)
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.5, 0.8);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+let outlineEffect = null, renderMode = 'plain';
+
+function resize() {
+  const w = innerWidth, h = innerHeight, a = w / h, f = CONFIG.frustum;
+  Object.assign(camera, { left: -f * a / 2, right: f * a / 2, top: f / 2, bottom: -f / 2 });
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(w, h);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  composer.setSize(w, h);
+}
+addEventListener('resize', resize); resize();
+
+function gradientTexture([top, bottom], glow) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512; const g = c.getContext('2d');
+  const lg = g.createLinearGradient(0, 0, 0, 512); lg.addColorStop(0, top); lg.addColorStop(1, bottom);
+  g.fillStyle = lg; g.fillRect(0, 0, 512, 512);
+  const rg = g.createRadialGradient(256, 300, 10, 256, 300, 340); rg.addColorStop(0, glow); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const toonGradient = (() => { const t = new THREE.DataTexture(new Uint8Array([70, 140, 210, 255]), 4, 1, THREE.RedFormat);
+  t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+
+function luminance(hex) { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
+
+/** Restyle scene + UI for the current THEME (world geometry is rebuilt separately). */
+function applySceneTheme() {
+  const T = THEME, X = EXT();
+  if (scene.background) scene.background.dispose();
+  scene.background = gradientTexture(T.backgroundGradient || [T.background, T.background], X.glow);
+  const [ac, ai] = T.lights.ambient; amb.color.set(ac); amb.intensity = ai * CONFIG.light.ambient;
+  const hl = T.lights.hemisphere || [T.backgroundGradient?.[0] || T.background, T.land.side, 0.45];
+  hemi.color.set(hl[0]); hemi.groundColor.set(hl[1]); hemi.intensity = hl[2] * CONFIG.light.hemi;
+  const [dc, di] = T.lights.directional; sun.color.set(dc); sun.intensity = di * CONFIG.light.sun * (X.lightBoost || 1); amb.intensity *= X.lightBoost || 1;
+  sun.position.set(...X.sunDir).normalize().multiplyScalar(160);
+  renderMode = T.postfx?.bloom ? 'bloom' : T.postfx?.outline ? 'outline' : 'plain';
+  if (T.postfx?.bloom) { const b = T.postfx.bloom; bloomPass.strength = b.strength; bloomPass.radius = b.radius; bloomPass.threshold = Math.max(b.threshold, CONFIG.bloomThresholdMin); }
+  outlineEffect = renderMode === 'outline'
+    ? new OutlineEffect(renderer, { defaultThickness: 0.005, defaultColor: new THREE.Color(T.land.outline || T.border.color).toArray(), defaultAlpha: 1 })
+    : null;
+  // UI variables
+  const dark = luminance(T.background) < 0.35, r = document.documentElement.style;
+  r.setProperty('--fg', T.font.color);
+  r.setProperty('--muted', dark ? 'rgba(255,233,214,.62)' : 'rgba(40,50,70,.62)');
+  r.setProperty('--panel', dark ? 'rgba(40,20,48,.48)' : 'rgba(255,255,255,.55)');
+  r.setProperty('--panel-border', dark ? 'rgba(255,190,150,.22)' : 'rgba(255,255,255,.8)');
+  r.setProperty('--shadow', dark ? '0 10px 40px rgba(0,0,0,.45)' : '0 10px 40px rgba(30,60,90,.16)');
+  r.setProperty('--accent', T.accent[0]); r.setProperty('--hl', T.highlight);
+  r.setProperty('--font', T.font.family + ", 'PingFang SC', 'Microsoft YaHei', sans-serif");
+  document.body.style.background = T.background;
+  document.getElementById('legendRows').innerHTML = ['snow', 'rock', 'forest', 'grass', 'sand', 'seabed'].map(k =>
+    `<div class="row"><span class="chip" style="background:${k === 'seabed' ? (X.water || T.water) : X.biomes[k]}"></span>${BIOME_LABEL[k]}</div>`).join('');
+  document.querySelectorAll('#themes button').forEach(b => b.classList.toggle('on', b.dataset.key === THEME_KEY));
+}
+
+/* =============================================================================
+   LAYERS — terrain, water, trees, houses, lighthouse, boat, clouds, pins
+============================================================================= */
+let world = null;
+
+/** Material factory: toon themes get MeshToonMaterial, others flat-shaded Standard. */
+function makeMat(o = {}) {
+  const base = { color: o.color ?? 0xffffff, vertexColors: !!o.vertexColors, transparent: !!o.transparent, opacity: o.opacity ?? 1 };
+  if (o.emissive) Object.assign(base, { emissive: o.emissive, emissiveIntensity: o.emissiveIntensity ?? 1 });
+  const m = THEME.land.toon
+    ? new THREE.MeshToonMaterial({ ...base, gradientMap: toonGradient })
+    : new THREE.MeshStandardMaterial({ ...base, flatShading: true, roughness: o.roughness ?? 0.92, metalness: o.metalness ?? 0 });
+  if (o.noOutline) m.userData.outlineParameters = { visible: false };
+  return m;
+}
+/** Non-indexed copy with face normals → crisp facets (also for toon/outline). */
+function flat(g) { const n = g.index ? g.toNonIndexed() : g; n.computeVertexNormals(); if (n !== g) g.dispose(); return n; }
+
+function buildTerrain(ctx) {
+  const { noise, rng, B } = ctx, N = CONFIG.segments, S = CONFIG.size, half = S / 2, cs = S / N, base = CONFIG.baseDepth;
+  const H = new Float32Array((N + 1) * (N + 1)), id = (i, j) => j * (N + 1) + i;
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) H[id(i, j)] = islandHeight(-half + i * cs, -half + j * cs, noise);
+
+  // Exact height on the triangulated surface (alternating diagonals per cell).
+  const heightAt = (x, z) => {
+    const fx = Math.min(N - 1e-4, Math.max(0, (x + half) / cs)), fz = Math.min(N - 1e-4, Math.max(0, (z + half) / cs));
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
+    const a = H[id(i, j)], b = H[id(i + 1, j)], c = H[id(i, j + 1)], d = H[id(i + 1, j + 1)];
+    if ((i + j) % 2 === 0) return u >= v ? a + u * (b - a) + v * (d - b) : a + v * (c - a) + u * (d - c);
+    return u + v <= 1 ? a + u * (b - a) + v * (c - a) : d + (1 - u) * (c - d) + (1 - v) * (b - d);
+  };
+  const normalYAt = (x, z) => { const e = 0.8, dx = heightAt(x + e, z) - heightAt(x - e, z), dz = heightAt(x, z + e) - heightAt(x, z - e);
+    return 1 / Math.hypot(dx / (2 * e), 1, dz / (2 * e)); };
+  /** Biome from height h, surface normal.y ny and position (jitter + moisture noise). */
+  const biomeOf = (h, ny, x, z) => {
+    const j = noise(x * 0.12, z * 0.12), moist = fbm(noise, x * 0.045 + 200, z * 0.045 - 80, 3);
+    if (h < -0.15) return 'seabed';
+    if (h < 0.9 + j * 0.5) return 'sand';
+    if (h > 14 + j * 1.2) return 'snow';
+    if (h > 9.5 + j * 1.5 || (ny < 0.66 && h > 2.5)) return 'rock';
+    if (moist > 0.1 - h * 0.025) return 'forest';
+    return 'grass';
+  };
+
+  const pos = [], col = [], c = new THREE.Color(), tmp = new THREE.Color();
+  const pushTri = (A, Bv, C, ca, cb, cc, want) => {   // want: desired normal direction [x,y,z]
+    const ux = Bv[0] - A[0], uy = Bv[1] - A[1], uz = Bv[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    if (n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0) { [Bv, C] = [C, Bv]; [cb, cc] = [cc, cb]; }
+    pos.push(...A, ...Bv, ...C); col.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    return n;
+  };
+  const faceColor = (P, Q, R) => {
+    const h = (P[1] + Q[1] + R[1]) / 3, cx = (P[0] + Q[0] + R[0]) / 3, cz = (P[2] + Q[2] + R[2]) / 3;
+    const ux = Q[0] - P[0], uy = Q[1] - P[1], uz = Q[2] - P[2], vx = R[0] - P[0], vy = R[1] - P[1], vz = R[2] - P[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, ny1 = Math.abs(ny) / Math.hypot(nx, ny, nz);
+    const k = biomeOf(h, ny1, cx, cz);
+    if (k === 'seabed') c.copy(B.seabed).lerp(B.deep, smoothstep(0, 6, -h));
+    else c.copy(B[k]);
+    if (k === 'snow' || k === 'sand') c.multiplyScalar(0.96 + rng() * 0.06); else c.multiplyScalar(0.9 + rng() * 0.16);
+    return c.clone();
+  };
+  let landTris = 0, allTris = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const P = (ii, jj) => [-half + ii * cs, H[id(ii, jj)], -half + jj * cs];
+    const a = P(i, j), b = P(i + 1, j), cc = P(i, j + 1), d = P(i + 1, j + 1);
+    const tris = (i + j) % 2 === 0 ? [[a, b, d], [a, d, cc]] : [[a, b, cc], [b, d, cc]];
+    for (const [p, q, r] of tris) { const fc = faceColor(p, q, r); pushTri(p, q, r, fc, fc, fc, [0, 1, 0]); allTris++; if ((p[1] + q[1] + r[1]) / 3 > 0) landTris++; }
+  }
+  // Diorama side walls (soil gradient) on all four edges.
+  const sides = [
+    { want: [0, 0, -1], pt: k => [k, 0] }, { want: [0, 0, 1], pt: k => [k, N] },
+    { want: [-1, 0, 0], pt: k => [0, k] }, { want: [1, 0, 0], pt: k => [N, k] },
+  ];
+  for (const s of sides) for (let k = 0; k < N; k++) {
+    const [i1, j1] = s.pt(k), [i2, j2] = s.pt(k + 1);
+    const t1 = [-half + i1 * cs, H[id(i1, j1)], -half + j1 * cs], t2 = [-half + i2 * cs, H[id(i2, j2)], -half + j2 * cs];
+    const b1 = [t1[0], base, t1[2]], b2 = [t2[0], base, t2[2]];
+    const top = tmp.copy(B.soil), bot = B.soilDark;
+    pushTri(t1, t2, b2, top, top, bot, s.want); pushTri(t1, b2, b1, top, bot, bot, s.want);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, makeMat({ vertexColors: true, roughness: THEME.land.roughness ?? 0.95 }));
+  mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'terrain';
+  ctx.group.add(mesh);
+  let peak = { h: -Infinity };
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) if (H[id(i, j)] > peak.h) peak = { h: H[id(i, j)], x: -half + i * cs, z: -half + j * cs };
+  Object.assign(ctx, { terrain: mesh, heightAt, normalYAt, biomeOf, peak, landRatio: landTris / allTris });
+}
+
+function buildWater(ctx) {
+  const { B, X, heightAt } = ctx, M = CONFIG.waterSegments, S = CONFIG.size, half = S / 2, cs = S / M, base = CONFIG.baseDepth;
+  const water = new THREE.Color(X.water || THEME.water), shallow = water.clone().lerp(new THREE.Color('#ffffff'), 0.35), deep = water.clone().lerp(B.deep, 0.6);
+  const pos = [], col = [], bx = [], bz = [], ef = [], c = new THREE.Color();
+  const vert = (x, z) => {
+    const h = heightAt(x, z), depth = -h;
+    if (depth < 0.45) c.copy(B.foam); else if (depth < 2.5) c.copy(shallow).lerp(water, smoothstep(0.45, 2.5, depth)); else c.copy(water).lerp(deep, smoothstep(2.5, 7, depth));
+    pos.push(x, 0, z); col.push(c.r, c.g, c.b); bx.push(x); bz.push(z);
+    ef.push(smoothstep(0, 5, Math.min(x + half, half - x, z + half, half - z)));
+  };
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+    const x0 = -half + i * cs, z0 = -half + j * cs, x1 = x0 + cs, z1 = z0 + cs;
+    vert(x0, z0); vert(x0, z1); vert(x1, z1); vert(x0, z0); vert(x1, z1); vert(x1, z0);   // CCW from above
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  const mat = makeMat({ vertexColors: true, transparent: true, opacity: X.waterOpacity, roughness: 0.35, metalness: 0.05, noOutline: true });
+  mat.depthWrite = false;
+  const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.renderOrder = 2; mesh.name = 'water';
+  ctx.group.add(mesh);
+  // Translucent water walls on the diorama sides.
+  const wpos = [], o = 0.06;
+  const quad = (a, b, c2, d) => wpos.push(...a, ...b, ...c2, ...a, ...c2, ...d);
+  quad([-half, 0, half + o], [-half, base, half + o], [half, base, half + o], [half, 0, half + o]);
+  quad([half + o, 0, half], [half + o, base, half], [half + o, base, -half], [half + o, 0, -half]);
+  quad([half, 0, -half - o], [half, base, -half - o], [-half, base, -half - o], [-half, 0, -half - o]);
+  quad([-half - o, 0, -half], [-half - o, base, -half], [-half - o, base, half], [-half - o, 0, half]);
+  const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wpos, 3)); wg.computeVertexNormals();
+  const wm = makeMat({ color: deep, transparent: true, opacity: 0.55, roughness: 0.3, noOutline: true }); wm.depthWrite = false;
+  const walls = new THREE.Mesh(wg, wm); walls.renderOrder = 3; ctx.group.add(walls);
+
+  const attr = geo.attributes.position;
+  ctx.waveAt = (x, z, t) => 0.32 * (Math.sin(x * 0.33 + t * 1.1) * 0.5 + Math.sin(z * 0.41 - t * 0.85) * 0.35 + Math.sin((x + z) * 0.19 + t * 0.6) * 0.3);
+  ctx.updaters.push(t => {
+    for (let v = 0; v < bx.length; v++) attr.array[v * 3 + 1] = ef[v] * ctx.waveAt(bx[v], bz[v], t);
+    attr.needsUpdate = true;
+  });
+}
+
+/** Pick special spots on the terrain for pins and props. */
+function findSpots(ctx) {
+  const { heightAt, normalYAt } = ctx, half = CONFIG.size / 2 - 6, cand = [];
+  for (let z = -half; z <= half; z += 2.5) for (let x = -half; x <= half; x += 2.5) cand.push({ x, z, h: heightAt(x, z), ny: normalYAt(x, z) });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const best = (list, score, fallback) => list.length ? list.reduce((m, c) => (score(c) > score(m) ? c : m)) : fallback;
+  const spots = {};
+  spots.peak = { x: ctx.peak.x, z: ctx.peak.z };
+  spots.lighthouse = best(cand.filter(c => c.h > 0.9 && c.h < 3.2 && c.ny > 0.82), c => Math.hypot(c.x, c.z) + 0.45 * (c.x + c.z), { x: 20, z: 20 });
+  const flat = cand.filter(c => c.h > 1.1 && c.h < 4.3 && c.ny > 0.9 && dist(c, spots.lighthouse) > 16);
+  spots.village = best(flat, c => flat.filter(o => dist(o, c) < 7).length + 0.05 * (c.x + c.z), { x: 0, z: 10 });
+  const forest = cand.filter(c => c.h > 2 && c.ny > 0.8 && ctx.biomeOf(c.h, c.ny, c.x, c.z) === 'forest' && dist(c, spots.village) > 14 && dist(c, spots.lighthouse) > 10);
+  spots.forest = best(forest, c => -Math.abs(dist(c, spots.peak) - 16) + 0.15 * (c.x + c.z), { x: -10, z: 0 });
+  spots.beach = best(cand.filter(c => c.h > 0.15 && c.h < 0.85 && c.ny > 0.9), c => dist(c, spots.lighthouse) + 0.3 * dist(c, spots.village) + 0.6 * Math.hypot(c.x, c.z), { x: -20, z: 10 });
+  for (const p of PLACES) if (p.at) spots[p.find] = { x: p.at[0], z: p.at[1] };
+  ctx.spots = spots;
+  ctx.exclude = [{ ...spots.village, r: 8 }, { ...spots.lighthouse, r: 4 }, { ...spots.peak, r: 2.5 }, { ...spots.beach, r: 2.5 }, { ...spots.forest, r: 2 }];
+}
+
+function buildTrees(ctx) {
+  const { rng, X, heightAt, normalYAt, biomeOf, noise } = ctx, half = CONFIG.size / 2 - 2;
+  const pineGeo = mergeGeometries([flat(new THREE.ConeGeometry(1.0, 1.9, 6).translate(0, 1.6, 0)), flat(new THREE.ConeGeometry(0.75, 1.5, 6).translate(0, 2.6, 0))]);
+  const roundGeo = flat(new THREE.IcosahedronGeometry(1.0, 0).translate(0, 1.75, 0));
+  const trunkGeo = flat(new THREE.CylinderGeometry(0.13, 0.2, 1.2, 5).translate(0, 0.6, 0));
+  const pines = [], rounds = [];
+  let guard = 0;
+  while (pines.length + rounds.length < CONFIG.treeCount && guard++ < 40000) {
+    const x = (rng() * 2 - 1) * half, z = (rng() * 2 - 1) * half, h = heightAt(x, z);
+    if (h < 1.0) continue;
+    const ny = normalYAt(x, z), k = biomeOf(h, ny, x, z);
+    if (ctx.exclude.some(e => Math.hypot(e.x - x, e.z - z) < e.r)) continue;
+    const dens = (noise(x * 0.08 + 31, z * 0.08) * 0.5 + 0.5);
+    if (k === 'forest' && rng() < 0.55 + dens * 0.45) pines.push({ x, z, h });
+    else if (k === 'grass' && rng() < dens * 0.22) (rng() < 0.65 ? rounds : pines).push({ x, z, h });
+    else if (k === 'rock' && h < 11 && rng() < 0.08) pines.push({ x, z, h });
+  }
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
+  const mk = (geo, list, colors, mat) => {
+    const im = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length)); im.count = list.length;
+    list.forEach((t, i) => {
+      const sc = 0.7 + rng() * 0.6; q.setFromAxisAngle(up, rng() * Math.PI * 2);
+      m4.compose(p.set(t.x, t.h - 0.1, t.z), q, s.set(sc, sc * (0.9 + rng() * 0.3), sc)); im.setMatrixAt(i, m4);
+      im.setColorAt(i, c.set(colors[Math.floor(rng() * colors.length)]).multiplyScalar(0.9 + rng() * 0.2));
+      t.sc = sc; t.q = q.clone();
+    });
+    im.castShadow = true; im.receiveShadow = true; ctx.group.add(im); return im;
+  };
+  mk(pineGeo, pines, X.trees, makeMat({ roughness: 0.9 }));
+  mk(roundGeo, rounds, X.roundTrees, makeMat({ roughness: 0.9 }));
+  const all = pines.concat(rounds), trunks = new THREE.InstancedMesh(trunkGeo, makeMat({ color: '#7a5233' }), Math.max(1, all.length));
+  trunks.count = all.length;
+  all.forEach((t, i) => { m4.compose(p.set(t.x, t.h - 0.1, t.z), t.q, s.set(t.sc, t.sc, t.sc)); trunks.setMatrixAt(i, m4); });
+  trunks.castShadow = true; ctx.group.add(trunks);
+  ctx.treeCount = all.length;
+}
+
+function buildHouses(ctx) {
+  const { rng, X, heightAt, normalYAt, spots } = ctx, placed = [];
+  const bodyGeo = flat(new THREE.BoxGeometry(1.7, 1.3, 1.7).translate(0, 0.65, 0));
+  const roofGeo = flat(new THREE.ConeGeometry(1.55, 1.15, 4).rotateY(Math.PI / 4).translate(0, 1.3 + 0.575, 0));
+  const chimGeo = flat(new THREE.BoxGeometry(0.3, 0.7, 0.3).translate(0.45, 1.9, 0.3));
+  const winGeo = new THREE.BoxGeometry(0.5, 0.45, 0.06).translate(0.35, 0.7, 0.87);
+  const doorGeo = new THREE.BoxGeometry(0.42, 0.7, 0.06).translate(-0.35, 0.35, 0.87);
+  const glow = THEME_EXT[THEME_KEY].night ? 2.6 : 0.25;
+  const winMat = makeMat({ color: '#ffe3a1', emissive: '#ffc85a', emissiveIntensity: glow, noOutline: true });
+  const doorMat = makeMat({ color: '#7a5233' }), chimMat = makeMat({ color: '#9b8f87' });
+  const wallMats = X.walls.map(w => makeMat({ color: w })), roofMats = X.roofs.map(r => makeMat({ color: r }));
+  let guard = 0;
+  while (placed.length < CONFIG.houseCount && guard++ < 3000) {
+    const r = 1.5 + rng() * 6.5, a = rng() * Math.PI * 2, x = spots.village.x + Math.cos(a) * r, z = spots.village.z + Math.sin(a) * r;
+    const h = heightAt(x, z);
+    if (h < 0.8 || h > 5.5 || normalYAt(x, z) < 0.84 || placed.some(o => Math.hypot(o.x - x, o.z - z) < 2.6)) continue;
+    const g = new THREE.Group(); g.position.set(x, h - 0.15, z);
+    g.rotation.y = Math.atan2(spots.village.x - x, spots.village.z - z) + (rng() - 0.5) * 0.6;   // face the plaza
+    const sc = 0.85 + rng() * 0.35; g.scale.set(sc, sc * (0.9 + rng() * 0.4), sc);
+    const body = new THREE.Mesh(bodyGeo, wallMats[Math.floor(rng() * wallMats.length)]);
+    const roof = new THREE.Mesh(roofGeo, roofMats[Math.floor(rng() * roofMats.length)]);
+    g.add(body, roof, new THREE.Mesh(winGeo, winMat), new THREE.Mesh(doorGeo, doorMat));
+    if (rng() < 0.5) g.add(new THREE.Mesh(chimGeo, chimMat));
+    g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    ctx.group.add(g); placed.push({ x, z });
+  }
+  ctx.houseCount = placed.length;
+}
+
+function buildLighthouse(ctx) {
+  const { spots, heightAt } = ctx, g = new THREE.Group(), x = spots.lighthouse.x, z = spots.lighthouse.z;
+  g.position.set(x, heightAt(x, z) - 0.2, z);
+  const red = makeMat({ color: '#e8505b' }), white = makeMat({ color: '#fbf7f0' }), stone = makeMat({ color: '#8f8a85' }), dark = makeMat({ color: '#3b3f4a' });
+  const add = (geo, mat, y) => { const m = new THREE.Mesh(flat(geo), mat); m.position.y = y; m.castShadow = m.receiveShadow = true; g.add(m); return m; };
+  add(new THREE.CylinderGeometry(1.5, 1.8, 0.8, 8), stone, 0.4);
+  const segs = 5, segH = 1.15;
+  for (let i = 0; i < segs; i++) { const r0 = lerp(1.05, 0.62, i / segs), r1 = lerp(1.05, 0.62, (i + 1) / segs); add(new THREE.CylinderGeometry(r1, r0, segH, 10), i % 2 ? red : white, 0.8 + segH * (i + 0.5)); }
+  const topY = 0.8 + segH * segs;
+  add(new THREE.CylinderGeometry(0.95, 0.95, 0.18, 10), dark, topY + 0.09);
+  const night = THEME_EXT[THEME_KEY].night;
+  const lamp = add(new THREE.CylinderGeometry(0.48, 0.48, 0.75, 8), makeMat({ color: '#fff4c2', emissive: '#ffd25a', emissiveIntensity: night ? 3 : 1.2, noOutline: true }), topY + 0.55);
+  add(new THREE.ConeGeometry(0.7, 0.75, 8), red, topY + 1.3);
+  // Rotating light beam (additive shader cone, fades with distance)
+  const beamGeo = new THREE.ConeGeometry(2.4, 22, 20, 1, true).translate(0, -11, 0).rotateZ(Math.PI / 2);
+  const beamMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color('#fff0b0') }, uOpacity: { value: night ? 0.55 : 0.22 } },
+    vertexShader: `varying float vD; void main(){ vD = length(position) / 22.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vD; void main(){ gl_FragColor = vec4(uColor, pow(1.0 - clamp(vD,0.0,1.0), 1.6) * uOpacity); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  beamMat.userData.outlineParameters = { visible: false };
+  const pivot = new THREE.Group(); pivot.position.y = lamp.position.y;
+  const b1 = new THREE.Mesh(beamGeo, beamMat), b2 = new THREE.Mesh(beamGeo, beamMat); b2.rotation.y = Math.PI;
+  pivot.add(b1, b2); g.add(pivot);
+  const pl = new THREE.PointLight('#ffd27a', night ? 60 : 8, 26, 1.6); pl.position.y = lamp.position.y; g.add(pl);
+  ctx.group.add(g);
+  ctx.updaters.push(t => { pivot.rotation.y = t * 0.9; });
+  ctx.lighthouseTop = g.position.y + topY + 1.7;
+}
+
+function buildBoat(ctx) {
+  const { heightAt } = ctx;
+  let R = 30; for (; R < 44; R += 1) { let ok = true; for (let a = 0; a < Math.PI * 2; a += 0.1) if (heightAt(Math.cos(a) * R, Math.sin(a) * R * 0.92) > -1.2) { ok = false; break; } if (ok) break; }
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(flat(new THREE.CylinderGeometry(0.9, 0.5, 0.6, 6, 1).scale(2.0, 1, 0.8)), makeMat({ color: '#8a5a3c' }));
+  hull.position.y = 0.2;
+  const mast = new THREE.Mesh(flat(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 5)), makeMat({ color: '#5b3b26' })); mast.position.y = 1.5;
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.6, 0, 0, 2.7, 0, 1.4, 0.6, 0], 3)); sg.computeVertexNormals();
+  const sailMat = makeMat({ color: '#fffaf0' }); sailMat.side = THREE.DoubleSide;
+  const sail = new THREE.Mesh(sg, sailMat); sail.position.x = 0.05;
+  g.add(hull, mast, sail); g.traverse(o => { if (o.isMesh) o.castShadow = true; }); ctx.group.add(g);
+  ctx.updaters.push(t => {
+    const a = t * 0.05, x = Math.cos(a) * R, z = Math.sin(a) * R * 0.92;
+    g.position.set(x, ctx.waveAt(x, z, t) * 0.9, z);
+    g.rotation.y = -a; g.rotation.z = Math.sin(t * 1.3) * 0.06; g.rotation.x = Math.sin(t * 0.9) * 0.05;
+  });
+}
+
+function buildClouds(ctx) {
+  const { rng, X } = ctx, geo = flat(new THREE.IcosahedronGeometry(1, 0)), mat = makeMat({ color: X.cloud, transparent: true, opacity: 0.94, roughness: 1, noOutline: true });
+  const clouds = [];
+  for (let i = 0; i < CONFIG.cloudCount; i++) {
+    const g = new THREE.Group(), n = 3 + Math.floor(rng() * 3);
+    for (let k = 0; k < n; k++) {
+      const m = new THREE.Mesh(geo, mat), s = 1.0 + rng() * 1.0;
+      m.scale.set(s * 1.3, s * 0.8, s); m.position.set((k - n / 2) * 1.4 + rng() * 0.8, rng() * 0.8, (rng() - 0.5) * 2);
+      m.castShadow = true; g.add(m);
+    }
+    g.position.set((rng() * 2 - 1) * 60, 17 + rng() * 5, (rng() * 2 - 1) * 45); g.userData.speed = 1.2 + rng() * 1.5;
+    ctx.group.add(g); clouds.push(g);
+  }
+  ctx.updaters.push((t, dt) => clouds.forEach(c => { c.position.x += c.userData.speed * dt; if (c.position.x > 64) c.position.x = -64; }));
+}
+
+function buildPins(ctx) {
+  const { heightAt, spots, rng } = ctx, labels = document.getElementById('labels');
+  labels.innerHTML = '';
+  const headGeo = new THREE.IcosahedronGeometry(0.75, 1), coneGeo = new THREE.ConeGeometry(0.5, 1.5, 12).rotateX(Math.PI).translate(0, -0.85, 0);
+  const ringGeo = new THREE.RingGeometry(0.7, 1.1, 32).rotateX(-Math.PI / 2);
+  PLACES.forEach((pl, i) => {
+    const s = spots[pl.find]; if (!s) return;
+    const color = THEME.accent[i % THEME.accent.length];
+    let y = heightAt(s.x, s.z);
+    if (pl.find === 'lighthouse') y = ctx.lighthouseTop + 0.6;
+    const g = new THREE.Group(); g.position.set(s.x, y + 2.6, s.z);
+    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, roughness: 0.4 });
+    const head = new THREE.Mesh(headGeo, mat), cone = new THREE.Mesh(coneGeo, mat);
+    head.castShadow = cone.castShadow = true; g.add(head, cone);
+    const ringMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide });
+    ringMat.userData.outlineParameters = { visible: false };
+    const ring = new THREE.Mesh(ringGeo, ringMat); ring.position.set(s.x, Math.max(y, 0.15) + 0.12, s.z); ctx.group.add(ring);
+    ctx.group.add(g);
+    const elev = Math.max(0, Math.round(heightAt(s.x, s.z) * CONFIG.metersPerUnit));
+    const visitors = Math.round(2000 + rng() * 48000), rating = (4 + rng()).toFixed(1);
+    const el = document.createElement('div'); el.className = 'pin-label'; el.style.setProperty('--c', color);
+    el.innerHTML = `<div class="pin-inner"><div class="pin-card"><div class="t">${pl.name}<span class="ty">${pl.type}</span></div>${pl.desc}
+      <div class="kv"><span>海拔</span><b>${elev.toLocaleString('zh-CN')} 米</b></div>
+      <div class="kv"><span>年访客 (示例)</span><b>${visitors.toLocaleString('zh-CN')} 人</b></div>
+      <div class="kv"><span>评分</span><b>★ ${rating}</b></div></div>
+      <div class="pin-name"><i>${pl.icon}</i>${pl.name}</div></div>`;
+    labels.appendChild(el);
+    const pin = { place: pl, group: g, ring, el, baseY: g.position.y, hover: 0, i, anchor: new THREE.Vector3() };
+    head.userData.pin = cone.userData.pin = pin; ctx.pinHits.push(head, cone); ctx.pins.push(pin);
+    el.addEventListener('pointerenter', () => setHover(pin)); el.addEventListener('pointerleave', () => setHover(null));
+    el.addEventListener('click', e => { e.stopPropagation(); selectPin(pin); });
+  });
+  ctx.updaters.push((t, dt) => ctx.pins.forEach(p => {
+    const target = (p === hovered || p === selected) ? 1 : 0; p.hover += (target - p.hover) * Math.min(1, dt * 10);
+    p.group.position.y = p.baseY + Math.sin(t * 2 + p.i) * 0.35 + p.hover * 0.8;
+    p.group.scale.setScalar(1 + p.hover * 0.45); p.group.rotation.y = t * 0.8;
+    const k = (t * 0.6 + p.i * 0.2) % 1; p.ring.scale.setScalar(1 + k * 2.2); p.ring.material.opacity = 0.75 * (1 - k);
+  }));
+}
+
+function disposeWorld(w) {
+  scene.remove(w.group);
+  const geos = new Set(), mats = new Set();
+  w.group.traverse(o => { if (o.geometry) geos.add(o.geometry); if (o.material) [].concat(o.material).forEach(m => mats.add(m)); if (o.isInstancedMesh) o.dispose(); });
+  geos.forEach(g => g.dispose()); mats.forEach(m => m.dispose());
+}
+
+function buildWorld(seed) {
+  if (world) disposeWorld(world);
+  hovered = selected = null;
+  const X = EXT(), B = {};
+  for (const k in X.biomes) B[k] = new THREE.Color(X.biomes[k]);
+  const ctx = { seed, rng: mulberry32(seed), noise: createNoise2D(mulberry32(seed ^ 0x9e3779b9)), B, X,
+    group: new THREE.Group(), updaters: [], pins: [], pinHits: [] };
+  scene.add(ctx.group);
+  buildTerrain(ctx); buildWater(ctx); findSpots(ctx);
+  buildTrees(ctx); buildHouses(ctx); buildLighthouse(ctx); buildBoat(ctx);
+  buildClouds(ctx);
+  buildPins(ctx);
+  world = ctx;
+  document.getElementById('seedText').textContent = seed;
+  document.getElementById('stTrees').textContent = ctx.treeCount.toLocaleString('zh-CN');
+  document.getElementById('stHouses').textContent = ctx.houseCount;
+  document.getElementById('stPeak').textContent = Math.round(ctx.peak.h * CONFIG.metersPerUnit).toLocaleString('zh-CN');
+  document.getElementById('stLand').textContent = Math.round(ctx.landRatio * 100) + '%';
+}
+
+/* =============================================================================
+   INTERACTION — hover, tooltip, click-to-focus, theme switcher, buttons
+============================================================================= */
+let hovered = null, selected = null, tween = null;
+const raycaster = new THREE.Raycaster(), mouse = new THREE.Vector2(), tooltip = document.getElementById('tooltip');
+let mouseDirty = false, mouseX = 0, mouseY = 0, downAt = null;
+
+function setHover(pin) {
+  hovered = pin;
+  world.pins.forEach(p => p.el.classList.toggle('hover', p === pin));
+  renderer.domElement.style.cursor = pin ? 'pointer' : '';
+}
+function selectPin(pin) {
+  selected = pin;
+  world.pins.forEach(p => p.el.classList.toggle('sel', p === pin));
+  if (pin) focusTo(pin.group.position.clone().setY(pin.baseY - 2.6), 2.4);
+}
+/** Animate the orbit target + ortho zoom to a point (camera offset is preserved). */
+function focusTo(point, zoom = 2.2, dur = 1.2) {
+  controls.autoRotate = false; updateRotateBtn();
+  tween = { t: 0, dur, from: controls.target.clone(), to: point.clone(), z0: camera.zoom, z1: zoom, offset: camera.position.clone().sub(controls.target) };
+}
+function pick(clientX, clientY, objects) {
+  mouse.set((clientX / innerWidth) * 2 - 1, -(clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(mouse, camera);
+  return raycaster.intersectObjects(objects, false)[0];
+}
+renderer.domElement.addEventListener('pointermove', e => { mouseX = e.clientX; mouseY = e.clientY; mouseDirty = true; });
+renderer.domElement.addEventListener('pointerleave', () => { tooltip.style.opacity = 0; if (hovered) setHover(null); });
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5 || e.button !== 0) return;
+  const hp = pick(e.clientX, e.clientY, world.pinHits);
+  if (hp) return selectPin(hp.object.userData.pin);
+  const ht = pick(e.clientX, e.clientY, [world.terrain]);
+  selectPin(null);
+  if (ht) focusTo(ht.point, Math.max(camera.zoom, 1.8));
+});
+function updateHover() {
+  if (!mouseDirty || !world) return; mouseDirty = false;
+  const hp = pick(mouseX, mouseY, world.pinHits);
+  if (hp) { if (hovered !== hp.object.userData.pin) setHover(hp.object.userData.pin); tooltip.style.opacity = 0; return; }
+  if (hovered && !hovered.el.matches(':hover')) setHover(null);
+  const ht = pick(mouseX, mouseY, [world.terrain]);
+  if (!ht || ht.point.y < CONFIG.baseDepth + 0.5) { tooltip.style.opacity = 0; return; }
+  const p = ht.point, h = world.heightAt(p.x, p.z), k = world.biomeOf(h, world.normalYAt(p.x, p.z), p.x, p.z);
+  const X = EXT(), col = k === 'seabed' ? (X.water || THEME.water) : X.biomes[k];
+  tooltip.innerHTML = `<span class="dot" style="background:${col}"></span><b>${BIOME_LABEL[k]}</b> · ${h < 0 ? '水深' : '海拔'} ${Math.abs(Math.round(h * CONFIG.metersPerUnit)).toLocaleString('zh-CN')} 米`;
+  tooltip.style.left = mouseX + 14 + 'px'; tooltip.style.top = mouseY + 14 + 'px'; tooltip.style.opacity = 1;
+}
+
+function setTheme(key) {
+  if (!THEMES[key]) return;
+  THEME_KEY = key; THEME = THEMES[key];
+  applySceneTheme(); buildWorld(world ? world.seed : CONFIG.seed);
+}
+const themesEl = document.getElementById('themes');
+for (const [key, t] of Object.entries(THEMES)) {
+  const b = document.createElement('button'); b.dataset.key = key;
+  const sw = THEME_EXT[key];
+  b.innerHTML = `<span class="sw" style="background:linear-gradient(135deg, ${sw.biomes.grass} 0 45%, ${sw.water || t.water} 45% 75%, ${t.accent[0]} 75%)"></span>${t.label}`;
+  b.onclick = () => setTheme(key); themesEl.appendChild(b);
+}
+const btnRotate = document.getElementById('btnRotate');
+function updateRotateBtn() { btnRotate.textContent = controls.autoRotate ? '⏸ 自动旋转' : '▶ 自动旋转'; }
+btnRotate.onclick = () => { controls.autoRotate = !controls.autoRotate; updateRotateBtn(); };
+document.getElementById('btnRegen').onclick = () => buildWorld(Math.floor(Math.random() * 1e9));
+document.getElementById('btnReset').onclick = () => { selectPin(null); focusTo(HOME.target, HOME.zoom); };
+
+/* =============================================================================
+   ANIMATE — render loop (paused while the tab is hidden)
+============================================================================= */
+let raf = null, last = performance.now(), elapsed = 0;
+const tmpV = new THREE.Vector3();
+function render() {
+  if (renderMode === 'bloom') composer.render();
+  else if (renderMode === 'outline' && outlineEffect) outlineEffect.render(scene, camera);
+  else renderer.render(scene, camera);
+}
+function updateLabels() {
+  const w = innerWidth, h = innerHeight;
+  for (const p of world.pins) {
+    tmpV.copy(p.group.position); tmpV.y += 1.5 + p.hover * 0.6; tmpV.project(camera);
+    const x = (tmpV.x + 1) / 2 * w, y = (1 - tmpV.y) / 2 * h, vis = Math.abs(tmpV.x) < 1.1 && Math.abs(tmpV.y) < 1.1;
+    p.el.style.display = vis ? '' : 'none';
+    p.el.style.transform = `translate(${x.toFixed(1)}px, ${(y - 6).toFixed(1)}px)`;
+  }
+}
+function loop(now = performance.now()) {
+  if (document.hidden) { raf = null; return; }
+  raf = requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
+  if (tween) {
+    tween.t += dt; const k = Math.min(1, tween.t / tween.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    controls.target.lerpVectors(tween.from, tween.to, e);
+    camera.position.copy(controls.target).add(tween.offset);
+    camera.zoom = lerp(tween.z0, tween.z1, e); camera.updateProjectionMatrix();
+    if (k >= 1) tween = null;
+  }
+  controls.update(dt);
+  world.updaters.forEach(fn => fn(elapsed, dt));
+  updateHover();
+  updateLabels();
+  render();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !raf) { last = performance.now(); loop(); } });
+
+/* ---------- boot ---------- */
+try {
+  applySceneTheme();
+  buildWorld(CONFIG.seed);
+  updateRotateBtn();
+  loop();
+  window.__MAP_READY = true;
+  requestAnimationFrame(() => document.getElementById('loading').classList.add('hidden'));
+} catch (err) {
+  console.error(err);
+  window.__mapFail('地图初始化失败：' + (err && err.message ? err.message : err));
+}
+</script>
+</body>
+</html>

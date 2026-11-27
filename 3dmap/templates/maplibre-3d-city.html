@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ maplibre-3d-city.html — 3D 城市 / 数字孪生街区模板 (MapLibre GL 6.x, 无需任何 API Key)
+================================================================================
+ PURPOSE
+   Real-world 3D city view: OpenFreeMap "liberty" vector tiles (OSM buildings with
+   render_height) extruded and colored by height using the theme ramp, terrarium
+   DEM terrain + hillshade, sky/fog, POI markers with popups, demo "light pillars"
+   and a heatmap (示例数据), and a cinematic auto camera tour across Shanghai &
+   Shenzhen landmarks. Default view: 上海陆家嘴.
+
+ HOW TO CUSTOMIZE
+   • Camera / city ........ CONFIG.start, CITIES (center/zoom/pitch/bearing)
+   • Landmarks / tour ..... LANDMARKS (lng, lat, name, desc, height). Tour order = array order.
+   • Data ................. DATA section: replace demoValue()/heatPoints with real data
+                            (POI value → pillar height; points → heatmap).
+   • Theme ................ THEMES (copied from themes/themes.json, family "geo" + tech-blue)
+                            each with an extra `geo` block (basemap colors). Default CONFIG.theme.
+                            URL params: ?theme=cyberpunk&tour=0&city=shenzhen
+   • Basemap .............. CONFIG.style — any MapLibre style; restyleBasemap() recolors
+                            layers generically by type / id (background, water, roads, labels).
+
+ KEY FUNCTIONS
+   applyTheme(key)      live restyle: basemap layers, buildings ramp, sky, light, CSS vars
+   restyleBasemap(t)    recolor every style layer by type / id pattern
+   buildingColorExpr(t) fill-extrusion-color interpolate on render_height
+   addDataLayers()      pillars (fill-extrusion) + heatmap from DATA
+   startTour()/stopTour()  flyTo sequence + slow orbit at each stop
+   updateStats()        queryRenderedFeatures → visible building count / max height
+
+ NOTES
+   MapLibre 6 is ESM-only: import * as maplibregl from '.../dist/maplibre-gl.mjs'
+   (there is no dist/maplibre-gl.js UMD anymore). Worker URL is auto-resolved.
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>上海陆家嘴 · 三维城市</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.19.0/dist/maplibre-gl.css" />
+<script type="importmap">
+{ "imports": { "maplibre-gl": "https://cdn.jsdelivr.net/npm/maplibre-gl@6.19.0/dist/maplibre-gl.mjs" } }
+</script>
+<style>
+  :root {
+    --bg: #020b1a; --fg: #cfefff; --accent: #3fd0ff; --accent2: #00ffa3; --hl: #00ffd5;
+    --panel: rgba(6, 20, 45, 0.55); --line: rgba(63, 208, 255, 0.28);
+    --font: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font-family: var(--font); }
+  #map { position: absolute; inset: 0; }
+  .glass {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+    box-shadow: 0 8px 32px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  /* ---- title bar ---- */
+  #title { position: absolute; top: 18px; left: 18px; padding: 14px 20px 12px; min-width: 330px; }
+  #title h1 { margin: 0; font-size: 22px; letter-spacing: 2px; font-weight: 700;
+    background: linear-gradient(90deg, var(--fg), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #title .sub { margin-top: 4px; font-size: 12px; opacity: .75; letter-spacing: 1px; }
+  #title .badge { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 99px; font-size: 11px;
+    border: 1px solid var(--accent); color: var(--accent); vertical-align: 3px; }
+  #stats { display: flex; gap: 18px; margin-top: 10px; }
+  #stats div { font-size: 11px; opacity: .8; }
+  #stats b { display: block; font-size: 20px; color: var(--accent); font-variant-numeric: tabular-nums; opacity: 1; }
+  /* ---- right panel: landmarks ---- */
+  #side { position: absolute; top: 18px; right: 18px; width: 268px; padding: 14px; }
+  #side h3, #layers h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; opacity: .85; font-weight: 600; }
+  .lm { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 9px; cursor: pointer; font-size: 13px; transition: background .2s; }
+  .lm:hover, .lm.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .lm .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); flex: none; }
+  .lm .v { margin-left: auto; font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
+  .lm .bar { height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--hl)); margin-top: 3px; }
+  .lm .nm { flex: 1; }
+  .city-tag { font-size: 10px; opacity: .55; margin: 8px 0 2px 2px; letter-spacing: 1px; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  button { font-family: inherit; color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; flex: 1; transition: all .2s; }
+  button:hover, button.on { background: color-mix(in srgb, var(--accent) 34%, transparent); border-color: var(--accent); }
+  /* ---- layer toggles ---- */
+  #layers { position: absolute; left: 18px; bottom: 120px; padding: 12px 14px; width: 200px; }
+  #layers label { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px 0; cursor: pointer; }
+  #layers input { accent-color: var(--accent); }
+  /* ---- legend ---- */
+  #legend { position: absolute; left: 18px; bottom: 28px; padding: 10px 14px; width: 300px; font-size: 11px; }
+  #legend .ramp { height: 10px; border-radius: 5px; margin: 6px 0 4px; }
+  #legend .ticks { display: flex; justify-content: space-between; opacity: .75; font-variant-numeric: tabular-nums; }
+  /* ---- theme switcher ---- */
+  #themes { position: absolute; right: 62px; bottom: 30px; padding: 8px; display: flex; gap: 6px; }
+  .sw { width: 30px; height: 30px; border-radius: 9px; cursor: pointer; border: 2px solid transparent; position: relative; transition: transform .2s; }
+  .sw:hover { transform: translateY(-2px); }
+  .sw.active { border-color: var(--fg); box-shadow: 0 0 12px var(--accent); }
+  .sw[data-tip]:hover::after { content: attr(data-tip); position: absolute; bottom: 38px; left: 50%; transform: translateX(-50%);
+    white-space: nowrap; font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--fg); }
+  /* ---- markers ---- */
+  .poi { position: relative; width: 18px; height: 18px; cursor: pointer; }
+  .poi .core { position: absolute; inset: 4px; border-radius: 50%; background: var(--hl); box-shadow: 0 0 12px var(--hl), 0 0 2px #fff; }
+  .poi .ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--hl); animation: pulse 2.2s ease-out infinite; }
+  .poi .lbl { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; font-weight: 600;
+    padding: 3px 8px; border-radius: 6px; color: var(--fg); background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(8px); }
+  @keyframes pulse { 0% { transform: scale(.6); opacity: 1; } 100% { transform: scale(2.6); opacity: 0; } }
+  body.paused .poi .ring { animation-play-state: paused; }
+  .maplibregl-popup-content { background: var(--panel) !important; color: var(--fg); border: 1px solid var(--line); border-radius: 12px !important;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); padding: 12px 14px !important; font-family: var(--font); min-width: 200px; }
+  .maplibregl-popup-tip { display: none; }
+  .maplibregl-popup-close-button { color: var(--fg); font-size: 16px; }
+  .pp h4 { margin: 0 0 6px; font-size: 15px; color: var(--accent); }
+  .pp p { margin: 0 0 8px; font-size: 12px; opacity: .8; line-height: 1.5; }
+  .pp .kv { display: flex; justify-content: space-between; font-size: 12px; padding: 2px 0; border-top: 1px dashed var(--line); }
+  .pp .kv b { color: var(--hl); font-variant-numeric: tabular-nums; }
+  /* ---- loading / error ---- */
+  #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: var(--bg); z-index: 10; transition: opacity .6s; font-size: 14px; letter-spacing: 1px; }
+  #loading.hide { opacity: 0; pointer-events: none; }
+  .spin { width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: rot 1s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  #loading .err { color: #ff7a7a; max-width: 420px; text-align: center; line-height: 1.6; display: none; }
+  .maplibregl-ctrl-attrib { background: rgba(0,0,0,.35) !important; color: #ddd; font-size: 10px; }
+  .maplibregl-ctrl-attrib a { color: #ddd !important; }
+  @media (max-width: 760px) { #side, #layers { display: none; } #title { min-width: 0; right: 18px; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="title" class="glass">
+  <h1 id="cityTitle">上海陆家嘴 · 三维城市</h1>
+  <div class="sub">OpenStreetMap 建筑高度 · 地形 · 地标巡航 <span class="badge">示例数据</span></div>
+  <div id="stats">
+    <div><b id="stCount">—</b>视野内建筑(栋)</div>
+    <div><b id="stMax">—</b>最高建筑(米)</div>
+    <div><b id="stFlow">—</b>客流指数(示例)</div>
+  </div>
+</div>
+
+<div id="side" class="glass">
+  <h3>地标 · 客流指数 <span style="opacity:.5;font-weight:400">(示例数据)</span></h3>
+  <div id="lmList"></div>
+  <div class="btns">
+    <button id="tourBtn" class="on">⏸ 暂停巡航</button>
+    <button id="cityBtn">切换至深圳</button>
+  </div>
+</div>
+
+<div id="layers" class="glass">
+  <h3>图层</h3>
+  <label><input type="checkbox" data-layer="building-3d" checked> 3D 建筑</label>
+  <label><input type="checkbox" data-layer="poi-pillars" checked> 客流光柱</label>
+  <label><input type="checkbox" data-layer="poi-heat" checked> 人流热力</label>
+  <label><input type="checkbox" data-layer="hillshade" checked> 地形晕渲</label>
+  <label><input type="checkbox" data-layer="__labels" checked> 道路/地名标注</label>
+  <label><input type="checkbox" data-layer="__terrain" checked> 3D 地形</label>
+</div>
+
+<div id="legend" class="glass">
+  建筑高度 (米)
+  <div class="ramp" id="legendRamp"></div>
+  <div class="ticks"><span>0</span><span>30</span><span>80</span><span>200</span><span>400+</span></div>
+</div>
+
+<div id="themes" class="glass"></div>
+
+<div id="loading"><div class="spin"></div><div id="loadMsg">正在加载城市底图与地形…</div><div class="err" id="loadErr"></div></div>
+
+<script type="module">
+import * as maplibregl from 'maplibre-gl';
+
+/* =============================== CONFIG ================================== */
+const params = new URLSearchParams(location.search);
+const CONFIG = {
+  style: 'https://tiles.openfreemap.org/styles/liberty',     // has building render_height
+  demTiles: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+  terrainExaggeration: 1.4,
+  theme: params.get('theme') || 'tech-blue',
+  autoTour: params.get('tour') !== '0',
+  city: params.get('city') === 'shenzhen' ? 'shenzhen' : 'shanghai',
+  tourFlyMs: 6500, tourOrbitMs: 7000,
+  seed: 20261127,
+};
+const CITIES = {
+  shanghai: { name: '上海陆家嘴', center: [121.4985, 31.2370], zoom: 15.1, pitch: 60, bearing: -28 },
+  shenzhen: { name: '深圳福田',   center: [114.0560, 22.5390], zoom: 15.0, pitch: 62, bearing: 20 },
+};
+// Tour order = array order. height = real building height (m), used in popup.
+// Coordinates MUST be WGS84 (OSM tiles). Coordinates copied from Amap/Baidu are GCJ-02/BD-09 and land ~500 m off.
+const LANDMARKS = [
+  { city: 'shanghai', name: '东方明珠', lng: 121.4953, lat: 31.2419, height: 468, desc: '上海地标电视塔，黄浦江畔的城市名片。' },
+  { city: 'shanghai', name: '上海中心大厦', lng: 121.5011, lat: 31.2356, height: 632, desc: '中国第一高楼，螺旋上升的玻璃幕墙。' },
+  { city: 'shanghai', name: '上海环球金融中心', lng: 121.5031, lat: 31.2366, height: 492, desc: '“开瓶器”造型的超高层综合体。' },
+  { city: 'shanghai', name: '金茂大厦', lng: 121.5014, lat: 31.2373, height: 421, desc: '融合中国塔式建筑风格的超高层。' },
+  { city: 'shanghai', name: '外滩', lng: 121.4866, lat: 31.2412, height: 0, desc: '万国建筑博览群，隔江眺望陆家嘴天际线。' },
+  { city: 'shenzhen', name: '平安金融中心', lng: 114.0505, lat: 22.5367, height: 599, desc: '深圳第一高楼，福田 CBD 核心。' },
+  { city: 'shenzhen', name: '深圳市民中心', lng: 114.0549, lat: 22.5447, height: 84, desc: '“大鹏展翅”屋顶，城市中轴线起点。' },
+  { city: 'shenzhen', name: '华润大厦“春笋”', lng: 113.9447, lat: 22.5161, height: 393, desc: '深圳湾畔的春笋造型超高层。' },
+];
+
+/* ================================ THEME ================================== */
+// Copied from themes/themes.json (family includes "geo", plus tech-blue as night city).
+// `geo` = extra basemap colors for MapLibre restyling (not in themes.json).
+const THEMES = {
+  'tech-blue': {
+    label: '科技蓝夜景', background: '#020b1a', highlight: '#00ffd5',
+    accent: ['#00e5ff', '#00ffa3', '#ffd23f', '#ff5d73'], ramp: ['#0b3c6f', '#1066a8', '#1b9fe0', '#3fd0ff', '#a6f0ff'],
+    lights: { ambient: ['#4a7bd1', 0.6], directional: ['#9fd8ff', 1.2] }, font: { color: '#cfefff' },
+    geo: { dark: true, land: '#03101f', park: '#05203a', water: '#062a55', road: '#0d3a66', roadMajor: '#2fa8e0', casing: '#020b1a',
+      label: '#9fd8ff', halo: '#020b1a', sky: '#04173a', horizon: '#0e4b84', fog: '#020b1a', panel: 'rgba(6,20,45,.55)' } },
+  'cyberpunk': {
+    label: '赛博朋克霓虹', background: '#0b0014', highlight: '#fff200',
+    accent: ['#ff2bd6', '#00f0ff', '#fff200', '#7c3aff'], ramp: ['#2a0a4a', '#6a00a8', '#c400ff', '#ff2bd6', '#ffb3f0'],
+    lights: { ambient: ['#7c3aff', 0.5], directional: ['#ff7ae0', 1.0] }, font: { color: '#ffd6f6' },
+    geo: { dark: true, land: '#0d0019', park: '#1a0530', water: '#160a3d', road: '#3a0a5a', roadMajor: '#00f0ff', casing: '#0b0014',
+      label: '#ffd6f6', halo: '#0b0014', sky: '#1a0033', horizon: '#a0128f', fog: '#12001f', panel: 'rgba(30,0,50,.55)' } },
+  'dark-elegant': {
+    label: '暗夜金', background: '#0d0d0f', highlight: '#ffd27a',
+    accent: ['#e8c27a', '#ffffff', '#9b8458', '#d46a4c'], ramp: ['#2b2418', '#5a4a2c', '#8f7444', '#c9a45c', '#f4dca2'],
+    lights: { ambient: ['#ffffff', 0.3], directional: ['#ffe6b0', 1.1] }, font: { color: '#f1e3c2' },
+    geo: { dark: true, land: '#111114', park: '#16161a', water: '#08080b', road: '#2a2620', roadMajor: '#9b7f48', casing: '#0d0d0f',
+      label: '#f1e3c2', halo: '#0d0d0f', sky: '#1a1a1f', horizon: '#4a3d26', fog: '#0d0d0f', panel: 'rgba(20,20,24,.6)' } },
+  'sunset-warm': {
+    label: '日落暖调', background: '#1e1126', highlight: '#ffe29a',
+    accent: ['#ff9e64', '#ff6b6b', '#ffe29a', '#c77dff'], ramp: ['#3d1e4a', '#7a2e5a', '#c4455d', '#ff7b54', '#ffd27a'],
+    lights: { ambient: ['#ff9e9e', 0.5], directional: ['#ffcf99', 1.1] }, font: { color: '#ffe9d6' },
+    geo: { dark: true, land: '#20112a', park: '#2a1533', water: '#2a1a4a', road: '#4a2340', roadMajor: '#ff9e64', casing: '#1e1126',
+      label: '#ffe9d6', halo: '#1e1126', sky: '#3a1c3f', horizon: '#e0603f', fog: '#2a1530', panel: 'rgba(45,20,50,.55)' } },
+  'minimal-light': {
+    label: '极简浅色商务', background: '#f5f7fa', highlight: '#2f6bff',
+    accent: ['#2f6bff', '#14b8a6', '#f59e0b', '#ef4444'], ramp: ['#e6eeff', '#b8ccff', '#7aa0ff', '#3f6fff', '#1d3fbf'],
+    lights: { ambient: ['#ffffff', 0.8], directional: ['#ffffff', 0.9] }, font: { color: '#1f2937' },
+    geo: { dark: false, land: '#f2f4f7', park: '#e1eedf', water: '#c9dcf2', road: '#ffffff', roadMajor: '#ffffff', casing: '#d5dbe5',
+      label: '#4b5563', halo: '#ffffff', sky: '#bcd6ff', horizon: '#ffffff', fog: '#eef2f7', panel: 'rgba(255,255,255,.62)' } },
+  'forest-nature': {
+    label: '自然生态', background: '#eef5ec', highlight: '#e07a2f',
+    accent: ['#2e7d32', '#e07a2f', '#1e88e5', '#fbc02d'], ramp: ['#f1f8e9', '#c5e1a5', '#8bc34a', '#558b2f', '#1b5e20'],
+    lights: { ambient: ['#ffffff', 0.7], directional: ['#fff8e1', 1.0] }, font: { color: '#1b3a1b' },
+    geo: { dark: false, land: '#eef5ec', park: '#cfe3c3', water: '#a9d4e6', road: '#ffffff', roadMajor: '#f6e7bb', casing: '#cfd8c8',
+      label: '#1b3a1b', halo: '#ffffff', sky: '#a9d8ef', horizon: '#f6fbf4', fog: '#eef5ec', panel: 'rgba(246,251,244,.62)' } },
+};
+if (!THEMES[CONFIG.theme]) CONFIG.theme = 'tech-blue';
+let THEME = THEMES[CONFIG.theme];
+const HEIGHT_STOPS = [0, 30, 80, 200, 400];
+
+/* ================================= DATA ================================== */
+function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rng = mulberry32(CONFIG.seed);
+// 示例数据: visitor index per landmark (replace with real values)
+LANDMARKS.forEach(l => { l.value = Math.round(2000 + rng() * 8000); });
+const maxValue = Math.max(...LANDMARKS.map(l => l.value));
+
+function circlePolygon([lng, lat], radiusM, steps = 32) {
+  const coords = []; const dLat = radiusM / 111320, dLng = radiusM / (111320 * Math.cos(lat * Math.PI / 180));
+  for (let i = 0; i <= steps; i++) { const a = (i / steps) * Math.PI * 2; coords.push([lng + Math.cos(a) * dLng, lat + Math.sin(a) * dLat]); }
+  return [coords];
+}
+const pillarsGeoJSON = { type: 'FeatureCollection', features: LANDMARKS.map(l => ({
+  // beam starts on the tower top (l.height) and rises proportional to value
+  type: 'Feature', properties: { name: l.name, value: l.value, base: l.height, h: l.height + 120 + (l.value / maxValue) * 480 },
+  geometry: { type: 'Polygon', coordinates: circlePolygon([l.lng, l.lat], 22) } })) };
+// 示例数据: crowd points clustered around landmarks (Gaussian)
+const heatGeoJSON = { type: 'FeatureCollection', features: [] };
+LANDMARKS.forEach(l => {
+  const n = Math.round(l.value / 25);
+  for (let i = 0; i < n; i++) {
+    const r = Math.sqrt(-2 * Math.log(rng() + 1e-9)) * 0.0022, a = rng() * Math.PI * 2;
+    heatGeoJSON.features.push({ type: 'Feature', properties: { w: rng() }, geometry: { type: 'Point', coordinates: [l.lng + Math.cos(a) * r, l.lat + Math.sin(a) * r * 0.9] } });
+  }
+});
+
+/* ================================ SCENE ================================== */
+const $ = id => document.getElementById(id);
+const city0 = CITIES[CONFIG.city];
+// Fetch + patch the style ourselves: graceful error if it fails, and fix upstream liberty quirks
+// (US road-shield layers with null filters, null render_height → console warnings).
+async function loadStyle(url) {
+  const res = await fetch(url); if (!res.ok) throw new Error('HTTP ' + res.status);
+  const style = await res.json();
+  style.layers = style.layers.filter(l => !/shield/.test(l.id));
+  const b3d = style.layers.find(l => l.id === 'building-3d');
+  if (b3d) Object.assign(b3d.paint, { 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 0],
+    'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] });
+  return style;
+}
+let style;
+try { style = await loadStyle(CONFIG.style); }
+catch (e) { showError('底图样式加载失败（' + e.message + '）：' + CONFIG.style); throw e; }
+const map = window.__map = new maplibregl.Map({
+  container: 'map', style,
+  center: city0.center, zoom: city0.zoom, pitch: city0.pitch, bearing: city0.bearing,
+  maxPitch: 78, pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+  attributionControl: { compact: true, customAttribution: '地形 © Mapzen/AWS Terrain Tiles · 客流为示例数据' },
+  canvasContextAttributes: { antialias: true },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+// Sprite lacks some POI icons → resolve them with a transparent 1×1 image (MapLibre 6 API; the
+// 'styleimagemissing' event alone still logs a warning in v6).
+map.setMissingStyleImageResolver(id => { if (!map.hasImage(id)) map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); });
+
+let loaded = false;
+const loadTimeout = setTimeout(() => { if (!loaded) $('loadMsg').textContent = '网络较慢，仍在加载底图（OpenFreeMap）…'; }, 20000);
+map.on('error', e => {
+  // Before load → fatal (style/glyph failure). After load → tile hiccups, ignore quietly.
+  if (!loaded) showError('底图加载失败：' + (e?.error?.message || '未知错误'));
+});
+function showError(msg) {
+  $('loadErr').style.display = 'block'; $('loadErr').textContent = msg + ' 请刷新重试。';
+  document.querySelector('#loading .spin').style.display = 'none'; $('loadMsg').textContent = '加载失败';
+}
+
+map.on('load', () => {
+  loaded = true; clearTimeout(loadTimeout);
+  // Terrain: use two DEM sources (one for terrain, one for hillshade) — avoids the MapLibre quality warning.
+  const dem = { type: 'raster-dem', tiles: [CONFIG.demTiles], encoding: 'terrarium', tileSize: 256, maxzoom: 15 };
+  map.addSource('terrain-dem', dem);
+  map.addSource('hillshade-dem', { ...dem });
+  const firstSymbol = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+  map.addLayer({ id: 'hillshade', type: 'hillshade', source: 'hillshade-dem', paint: { 'hillshade-exaggeration': 0.35 } }, 'building');
+  map.setTerrain({ source: 'terrain-dem', exaggeration: CONFIG.terrainExaggeration });
+  map.setLayoutProperty('building', 'visibility', 'visible');
+  map.setLayerZoomRange('building-3d', 13, 24);
+  addDataLayers(firstSymbol);
+  addMarkers();
+  applyTheme(CONFIG.theme);
+  $('loading').classList.add('hide');
+  map.once('idle', updateStats); setTimeout(updateStats, 4000);
+  $('stFlow').textContent = LANDMARKS.filter(l => l.city === CONFIG.city).reduce((s, l) => s + l.value, 0).toLocaleString('zh-CN');
+  if (CONFIG.autoTour) setTimeout(startTour, 2500); else setTourBtn(false);
+});
+
+/* ================================ LAYERS ================================= */
+function buildingColorExpr(t) {
+  const expr = ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 0]];
+  HEIGHT_STOPS.forEach((h, i) => expr.push(h, t.ramp[i]));
+  return expr;
+}
+function addDataLayers(beforeId) {
+  map.addSource('heat', { type: 'geojson', data: heatGeoJSON });
+  map.addLayer({ id: 'poi-heat', type: 'heatmap', source: 'heat', paint: {
+    'heatmap-weight': ['get', 'w'], 'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 12, 0.6, 16, 1.4],
+    'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 12, 10, 16, 40], 'heatmap-opacity': 0.55 } }, 'building');
+  map.addSource('pillars', { type: 'geojson', data: pillarsGeoJSON });
+  map.addLayer({ id: 'poi-pillars', type: 'fill-extrusion', source: 'pillars', paint: {
+    'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-opacity': 0.6,
+    'fill-extrusion-vertical-gradient': true } }, beforeId);
+}
+
+// Generic basemap restyle: works for liberty and most OpenMapTiles styles.
+function restyleBasemap(t) {
+  const g = t.geo, set = (id, k, v) => { try { map.setPaintProperty(id, k, v); } catch (_) {} };
+  const zh = ['coalesce', ['get', 'name:zh'], ['get', 'name:nonlatin'], ['get', 'name']];
+  for (const l of map.getStyle().layers) {
+    const id = l.id, sl = l['source-layer'] || '';
+    if (['hillshade', 'poi-heat', 'poi-pillars', 'building-3d'].includes(id)) continue;
+    if (l.type === 'background') set(id, 'background-color', g.land);
+    else if (l.type === 'raster') set(id, 'raster-opacity', g.dark ? 0.05 : 0.25);
+    else if (l.type === 'fill') {
+      if (sl === 'water' || id.includes('water')) set(id, 'fill-color', g.water);
+      else if (sl === 'building') { set(id, 'fill-color', t.ramp[0]); set(id, 'fill-outline-color', t.ramp[1]); }
+      else if (/park|landcover|landuse|aeroway/.test(sl + id)) { set(id, 'fill-color', g.park); set(id, 'fill-opacity', g.dark ? 0.6 : 0.7); }
+    } else if (l.type === 'line') {
+      if (sl === 'waterway') set(id, 'line-color', g.water);
+      else if (sl === 'transportation' || sl === 'aeroway') {
+        if (id.includes('casing')) set(id, 'line-color', g.casing);
+        else if (/rail/.test(id)) { set(id, 'line-color', g.road); }
+        else if (/motorway|trunk|primary/.test(id)) set(id, 'line-color', g.roadMajor);
+        else set(id, 'line-color', g.road);
+      } else if (sl === 'boundary') set(id, 'line-color', g.label);
+      else set(id, 'line-color', g.road);
+    } else if (l.type === 'symbol') {
+      set(id, 'text-color', g.label); set(id, 'text-halo-color', g.halo); set(id, 'icon-opacity', g.dark ? 0.55 : 1);
+      if (l.layout?.['text-field']) { try { map.setLayoutProperty(id, 'text-field', zh); } catch (_) {} }
+    }
+  }
+}
+
+function applyTheme(key) {
+  THEME = THEMES[key]; CONFIG.theme = key; const t = THEME, g = t.geo;
+  // CSS variables for UI panels
+  const r = document.documentElement.style;
+  r.setProperty('--bg', t.background); r.setProperty('--fg', t.font.color); r.setProperty('--accent', t.accent[0]);
+  r.setProperty('--accent2', t.accent[1]); r.setProperty('--hl', t.highlight); r.setProperty('--panel', g.panel);
+  r.setProperty('--line', t.accent[0] + '48');
+  $('legendRamp').style.background = `linear-gradient(90deg, ${t.ramp.join(',')})`;
+  document.querySelectorAll('.sw').forEach(s => s.classList.toggle('active', s.dataset.key === key));
+  if (!loaded) return;
+  restyleBasemap(t);
+  map.setPaintProperty('building-3d', 'fill-extrusion-color', buildingColorExpr(t));
+  map.setPaintProperty('building-3d', 'fill-extrusion-opacity', g.dark ? 0.92 : 0.95);
+  map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true);
+  map.setPaintProperty('poi-pillars', 'fill-extrusion-color', t.highlight);
+  map.setPaintProperty('poi-heat', 'heatmap-color', ['interpolate', ['linear'], ['heatmap-density'],
+    0, 'rgba(0,0,0,0)', 0.2, t.ramp[1], 0.45, t.ramp[2], 0.7, t.accent[0], 1, t.highlight]);
+  map.setPaintProperty('hillshade', 'hillshade-shadow-color', g.dark ? '#000000' : '#6b7a8f');
+  map.setPaintProperty('hillshade', 'hillshade-highlight-color', g.dark ? t.ramp[1] : '#ffffff');
+  map.setPaintProperty('hillshade', 'hillshade-accent-color', g.dark ? '#000000' : '#8a9aaf');
+  map.setSky({ 'sky-color': g.sky, 'horizon-color': g.horizon, 'fog-color': g.fog,
+    'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.35, 'atmosphere-blend': 0 });
+  map.setLight({ anchor: 'viewport', color: t.lights.directional[0], intensity: g.dark ? 0.45 : 0.3, position: [1.4, 210, 35] });
+}
+
+/* ============================== INTERACTION ============================== */
+const markers = [];
+function popupHTML(l) {
+  return `<div class="pp"><h4>${l.name}</h4><p>${l.desc}</p>
+    <div class="kv"><span>建筑高度</span><b>${l.height ? l.height.toLocaleString('zh-CN') + ' 米' : '—'}</b></div>
+    <div class="kv"><span>客流指数 (示例)</span><b>${l.value.toLocaleString('zh-CN')}</b></div>
+    <div class="kv"><span>坐标</span><b>${l.lng.toFixed(4)}, ${l.lat.toFixed(4)}</b></div></div>`;
+}
+function addMarkers() {
+  LANDMARKS.forEach((l, i) => {
+    const el = document.createElement('div'); el.className = 'poi';
+    el.innerHTML = `<div class="ring"></div><div class="core"></div><div class="lbl">${l.name}</div>`;
+    const popup = new maplibregl.Popup({ offset: 18, closeButton: true, maxWidth: '260px' }).setHTML(popupHTML(l));
+    const m = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([l.lng, l.lat]).setPopup(popup).addTo(map);
+    el.addEventListener('click', () => { stopTour(); highlight(i); });
+    markers.push(m);
+  });
+}
+function renderList() {
+  const box = $('lmList'); let html = '', last = '';
+  LANDMARKS.forEach((l, i) => {
+    if (l.city !== last) { html += `<div class="city-tag">${CITIES[l.city].name}</div>`; last = l.city; }
+    html += `<div class="lm" data-i="${i}"><span class="dot"></span><div class="nm">${l.name}
+      <div class="bar" style="width:${(l.value / maxValue * 100).toFixed(0)}%"></div></div><span class="v">${l.value.toLocaleString('zh-CN')}</span></div>`;
+  });
+  box.innerHTML = html;
+  box.querySelectorAll('.lm').forEach(el => el.addEventListener('click', () => { stopTour(); flyToLandmark(+el.dataset.i, true); }));
+}
+function highlight(i) {
+  document.querySelectorAll('.lm').forEach(el => el.classList.toggle('active', +el.dataset.i === i));
+  const l = LANDMARKS[i]; $('stFlow').textContent = l.value.toLocaleString('zh-CN');
+  setCity(l.city, false);
+}
+function flyToLandmark(i, openPopup) {
+  const l = LANDMARKS[i]; highlight(i);
+  markers.forEach(m => m.getPopup().isOpen() && m.togglePopup());
+  map.flyTo({ center: [l.lng, l.lat], zoom: 16.2, pitch: 64, bearing: (map.getBearing() + 70) % 360,
+    duration: CONFIG.tourFlyMs, curve: 1.6, essential: true });
+  if (openPopup) map.once('moveend', () => markers[i].togglePopup());
+}
+function setCity(key, fly = true) {
+  CONFIG.city = key; const c = CITIES[key];
+  $('cityTitle').textContent = `${c.name} · 三维城市`; document.title = $('cityTitle').textContent;
+  $('cityBtn').textContent = key === 'shanghai' ? '切换至深圳' : '切换至上海';
+  if (fly) map.flyTo({ ...c, duration: 7000, curve: 1.8, essential: true });
+}
+$('cityBtn').onclick = () => { stopTour(); setCity(CONFIG.city === 'shanghai' ? 'shenzhen' : 'shanghai'); };
+
+// Layer toggles
+document.querySelectorAll('#layers input').forEach(cb => cb.addEventListener('change', () => {
+  const id = cb.dataset.layer, vis = cb.checked ? 'visible' : 'none';
+  if (id === '__terrain') map.setTerrain(cb.checked ? { source: 'terrain-dem', exaggeration: CONFIG.terrainExaggeration } : null);
+  else if (id === '__labels') map.getStyle().layers.filter(l => l.type === 'symbol').forEach(l => map.setLayoutProperty(l.id, 'visibility', vis));
+  else map.setLayoutProperty(id, 'visibility', vis);
+}));
+
+// Theme switcher
+Object.entries(THEMES).forEach(([k, t]) => {
+  const s = document.createElement('div'); s.className = 'sw'; s.dataset.key = k; s.dataset.tip = t.label;
+  s.style.background = `linear-gradient(135deg, ${t.geo.land} 0 40%, ${t.ramp[3]} 40% 70%, ${t.highlight} 70%)`;
+  s.onclick = () => applyTheme(k); $('themes').appendChild(s);
+});
+
+// Stats from real rendered features
+function updateStats() {
+  if (!map.getLayer('building-3d')) return;
+  const fs = map.queryRenderedFeatures({ layers: ['building-3d'] });
+  const ids = new Set(); let maxH = 0;
+  for (const f of fs) { ids.add(f.id ?? JSON.stringify(f.geometry.coordinates[0]?.[0])); maxH = Math.max(maxH, f.properties.render_height || 0); }
+  $('stCount').textContent = ids.size.toLocaleString('zh-CN');
+  $('stMax').textContent = Math.round(maxH).toLocaleString('zh-CN');
+}
+let statT; map.on('moveend', () => { clearTimeout(statT); statT = setTimeout(updateStats, 400); });
+
+/* ================================ ANIMATE ================================ */
+// Cinematic tour: flyTo each landmark, then slow orbit. Any user drag/wheel stops it.
+let touring = false, tourIdx = -1, tourTimer = null;
+const sleep = ms => new Promise(r => { tourTimer = setTimeout(r, ms); });
+const waitVisible = () => new Promise(r => { if (!document.hidden) return r(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
+function setTourBtn(on) { $('tourBtn').textContent = on ? '⏸ 暂停巡航' : '▶ 自动巡航'; $('tourBtn').classList.toggle('on', on); }
+async function startTour() {
+  if (touring) return; touring = true; setTourBtn(true);
+  while (touring) {
+    await waitVisible(); if (!touring) break;
+    tourIdx = (tourIdx + 1) % LANDMARKS.length;
+    flyToLandmark(tourIdx, false);
+    await new Promise(r => map.once('moveend', r)); if (!touring) break;
+    markers[tourIdx].togglePopup();
+    map.easeTo({ bearing: map.getBearing() + 50, duration: CONFIG.tourOrbitMs, easing: x => x, essential: true });
+    await sleep(CONFIG.tourOrbitMs + 200);
+    if (markers[tourIdx].getPopup().isOpen()) markers[tourIdx].togglePopup();
+  }
+}
+function stopTour() { if (!touring) return; touring = false; clearTimeout(tourTimer); map.stop(); setTourBtn(false); }
+$('tourBtn').onclick = () => touring ? stopTour() : startTour();
+['mousedown', 'wheel', 'touchstart'].forEach(ev => map.getCanvasContainer().addEventListener(ev, stopTour, { passive: true }));
+
+// Pause CSS animations + tour while hidden (MapLibre's own rAF stops automatically).
+document.addEventListener('visibilitychange', () => document.body.classList.toggle('paused', document.hidden));
+
+renderList();
+applyTheme(CONFIG.theme);   // UI vars before map load
+</script>
+</body>
+</html>

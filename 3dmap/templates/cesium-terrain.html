@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ cesium-terrain.html — 三维地形 / 地球 / 飞行航线模板 (CesiumJS 1.147, 无需 Cesium ion Token)
+================================================================================
+ PURPOSE
+   Real-elevation globe flight over 珠穆朗玛峰 (Everest massif). Fully token-free:
+     • Imagery: Esri World Imagery via UrlTemplateImageryProvider (attribution kept)
+     • Terrain: AWS/Mapzen terrarium PNG tiles decoded in-browser through
+                CustomHeightmapTerrainProvider (WebMercator tiling) — real elevation, no ion
+     • No ion widgets: baseLayerPicker/geocoder/etc. disabled, so Cesium never touches ion
+   Animated aircraft (billboard aligned to velocity) along a SampledPositionProperty,
+   glowing trail (PolylineGlowMaterialProperty), dashed full route, peak labels, sun
+   lighting + atmosphere + fog, intro camera flyTo, follow-cam, time-of-day slider,
+   live theme switcher (imagery color grading + tint overlay + UI).
+
+ HOW TO CUSTOMIZE
+   • Area / camera ...... CONFIG.home (lng, lat, height, heading, pitch)
+   • Peaks .............. PEAKS [{ name, lng, lat, elev }]
+   • Flight ............. ROUTE [[lng, lat, altMeters], ...] + CONFIG.flightMinutes
+   • Terrain ............ CONFIG.demUrl / CONFIG.demMaxZoom / CONFIG.exaggeration
+                          (to use Cesium World Terrain with a user token:
+                           Cesium.Ion.defaultAccessToken = '…'; terrain: Cesium.Terrain.fromWorldTerrain())
+   • Theme .............. THEMES (copied from themes/themes.json, family "globe") + `grade` block.
+                          URL: ?theme=tech-blue&hour=7.5&intro=0
+ KEY FUNCTIONS
+   createTerrariumTerrain()  CustomHeightmapTerrainProvider decoding terrarium RGB → meters
+   buildFlight(startJD)      SampledPositionProperty + aircraft/trail entities
+   applyTheme(key)           imagery grading, tint layer, atmosphere, entity colors, CSS vars
+   setHour(h)                restarts the flight at local hour h (sun position follows clock)
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>珠穆朗玛峰 · 三维地形飞行</title>
+<link rel="icon" href="data:," />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.147.0/Build/Cesium/Widgets/widgets.css" />
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.147.0/Build/Cesium/Cesium.js"></script>
+<style>
+  :root { --bg:#000; --fg:#fff; --accent:#ffd400; --accent2:#00e0ff; --hl:#ffd400; --panel:rgba(10,14,22,.5); --line:rgba(255,255,255,.18);
+    --font:'PingFang SC','Microsoft YaHei',sans-serif; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--fg); font-family:var(--font); }
+  #cesium { position:absolute; inset:0; }
+  .glass { background:var(--panel); border:1px solid var(--line); border-radius:14px; backdrop-filter:blur(14px) saturate(140%); -webkit-backdrop-filter:blur(14px) saturate(140%);
+    box-shadow:0 8px 32px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.08); }
+  #title { position:absolute; top:18px; left:18px; padding:14px 20px; min-width:340px; }
+  #title h1 { margin:0; font-size:22px; letter-spacing:2px; background:linear-gradient(90deg,var(--fg),var(--accent)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #title .sub { font-size:12px; opacity:.78; margin-top:4px; letter-spacing:1px; }
+  .badge { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:99px; font-size:11px; border:1px solid var(--accent); color:var(--accent); }
+  #hud { display:flex; gap:20px; margin-top:10px; }
+  #hud div { font-size:11px; opacity:.8; } #hud b { display:block; font-size:20px; color:var(--accent2); font-variant-numeric:tabular-nums; }
+  #peaks { position:absolute; top:18px; right:18px; width:250px; padding:14px; }
+  h3 { margin:0 0 8px; font-size:13px; letter-spacing:1px; font-weight:600; opacity:.85; }
+  .pk { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:9px; cursor:pointer; font-size:13px; }
+  .pk:hover { background:color-mix(in srgb, var(--accent) 20%, transparent); }
+  .pk i { width:0; height:0; border-left:5px solid transparent; border-right:5px solid transparent; border-bottom:9px solid var(--accent); flex:none; }
+  .pk span { margin-left:auto; font-size:11px; opacity:.7; font-variant-numeric:tabular-nums; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  button { flex:1; font-family:inherit; color:var(--fg); background:color-mix(in srgb, var(--accent) 16%, transparent); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:12px; cursor:pointer; }
+  button:hover, button.on { background:color-mix(in srgb, var(--accent) 34%, transparent); border-color:var(--accent); }
+  #timeCtl { position:absolute; left:50%; bottom:26px; transform:translateX(-50%); width:440px; padding:10px 16px; display:flex; align-items:center; gap:12px; font-size:12px; }
+  #timeCtl input { flex:1; accent-color:var(--accent); }
+  #hourLbl { font-size:18px; font-weight:700; color:var(--hl); font-variant-numeric:tabular-nums; min-width:56px; text-align:center; }
+  #legend { position:absolute; left:18px; bottom:26px; padding:10px 14px; font-size:11px; line-height:1.8; width:300px; }
+  #legend .l { display:flex; align-items:center; gap:8px; }
+  #legend .glow { width:26px; height:4px; border-radius:2px; background:var(--accent2); box-shadow:0 0 8px var(--accent2); }
+  #legend .dash { width:26px; height:0; border-top:2px dashed var(--fg); opacity:.6; }
+  #themes { position:absolute; right:18px; bottom:26px; padding:8px; display:flex; gap:6px; }
+  .sw { width:30px; height:30px; border-radius:9px; cursor:pointer; border:2px solid transparent; position:relative; transition:transform .2s; }
+  .sw:hover { transform:translateY(-2px); } .sw.active { border-color:var(--fg); box-shadow:0 0 12px var(--accent); }
+  .sw:hover::after { content:attr(data-tip); position:absolute; bottom:38px; left:50%; transform:translateX(-50%); white-space:nowrap; font-size:11px; padding:3px 8px; border-radius:6px; background:var(--panel); border:1px solid var(--line); color:var(--fg); }
+  #loading { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:radial-gradient(circle at 50% 40%, #0b1730, #000); z-index:10; transition:opacity .8s; font-size:14px; letter-spacing:1px; }
+  #loading.hide { opacity:0; pointer-events:none; }
+  .spin { width:46px; height:46px; border-radius:50%; border:3px solid var(--line); border-top-color:var(--accent); animation:rot 1s linear infinite; }
+  @keyframes rot { to { transform:rotate(360deg); } }
+  #loadErr, #toast { color:#ff8a8a; display:none; max-width:440px; text-align:center; line-height:1.6; }
+  #toast { position:absolute; top:150px; left:18px; padding:8px 12px; font-size:12px; text-align:left; }
+  .cesium-viewer-bottom { left:auto; right:330px; bottom:2px; } .cesium-credit-logoContainer { display:none !important; }
+  .cesium-widget-credits { font-size:10px; opacity:.75; }
+  @media (max-width: 900px) { #peaks, #legend { display:none; } #timeCtl { width:calc(100% - 36px); bottom:80px; } }
+</style>
+</head>
+<body>
+<div id="cesium"></div>
+
+<div id="title" class="glass">
+  <h1>珠穆朗玛峰 · 三维地形飞行</h1>
+  <div class="sub">真实高程地形 · 卫星影像 · 航线动画 <span class="badge">无需 Token</span></div>
+  <div id="hud">
+    <div><b id="hAlt">—</b>飞行高度(米)</div>
+    <div><b id="hSpd">—</b>地速(km/h)</div>
+    <div><b id="hNear">—</b>最近山峰</div>
+  </div>
+</div>
+
+<div id="peaks" class="glass">
+  <h3>喜马拉雅主要山峰</h3>
+  <div id="pkList"></div>
+  <div class="row"><button id="follow">✈ 跟随飞机</button><button id="play" class="on">⏸ 暂停</button></div>
+  <div class="row"><button id="home">⌂ 总览视角</button></div>
+</div>
+
+<div id="legend" class="glass">
+  <div class="l"><span class="glow"></span>飞行轨迹（发光尾迹，示例航线）</div>
+  <div class="l"><span class="dash"></span>完整计划航线</div>
+  <div style="opacity:.7">地形：AWS Terrain Tiles（terrarium）· 影像：Esri World Imagery</div>
+</div>
+
+<div id="timeCtl" class="glass">
+  <span>起飞时间（当地）</span><div id="hourLbl">07:30</div>
+  <input id="hour" type="range" min="0" max="23.75" step="0.25" value="7.5" />
+</div>
+
+<div id="themes" class="glass"></div>
+<div id="toast" class="glass"></div>
+<div id="loading"><div class="spin"></div><div id="loadMsg">正在加载地球、地形与影像…</div><div id="loadErr"></div></div>
+
+<script>
+/* =============================== CONFIG ================================== */
+const params = new URLSearchParams(location.search);
+const CONFIG = {
+  home: { lng: 86.83, lat: 27.66, height: 21000, heading: 18, pitch: -24 },
+  imageryUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  demUrl: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+  demMaxZoom: 12,            // fetch up to z12, upsample beyond (keeps requests modest)
+  samples: 65,               // heightmap grid per tile (65×65)
+  exaggeration: 1.0,
+  flightMinutes: 24,         // simulated flight duration
+  clockMultiplier: 12,       // 24 sim-min ≈ 2 real-min loop
+  utcOffset: 5.75,           // Nepal time UTC+5:45
+  date: '2026-11-27',
+  hour: +(params.get('hour') || 7.5),
+  theme: params.get('theme') || 'satellite',
+  intro: params.get('intro') !== '0',
+};
+const PEAKS = [
+  { name: '珠穆朗玛峰', lng: 86.9250, lat: 27.9881, elev: 8848.86 },
+  { name: '洛子峰',     lng: 86.9331, lat: 27.9617, elev: 8516 },
+  { name: '马卡鲁峰',   lng: 87.0886, lat: 27.8897, elev: 8485 },
+  { name: '卓奥友峰',   lng: 86.6608, lat: 28.0942, elev: 8188 },
+  { name: '努子峰',     lng: 86.8636, lat: 27.9672, elev: 7861 },
+  { name: '普莫里峰',   lng: 86.8286, lat: 28.0158, elev: 7161 },
+  { name: '阿玛达布拉姆峰', lng: 86.8614, lat: 27.8617, elev: 6812 },
+];
+// Demo flight loop around the massif (lng, lat, altitude m) — 示例航线
+const ROUTE = [
+  [86.7314, 27.6869, 5200], [86.7900, 27.7900, 6800], [86.8700, 27.8450, 8000], [86.9700, 27.8900, 9000],
+  [87.0700, 27.9500, 9400], [87.0200, 28.0400, 9600], [86.9200, 28.0700, 9600], [86.7800, 28.1100, 9300],
+  [86.6500, 28.0500, 9000], [86.6800, 27.9300, 8200], [86.7500, 27.8200, 6800], [86.7314, 27.6869, 5200],
+];
+
+/* ================================ THEME ================================== */
+// Copied from themes/themes.json (family includes "globe"). `grade` = imagery color grading added for Cesium:
+// brightness/contrast/saturation/gamma for ImageryLayer, tint = [color, alpha] overlay layer.
+const THEMES = {
+  'satellite':    { label:'写实卫星', background:'#000000', highlight:'#ffd400', accent:['#ffd400','#00e0ff','#ff4d4d','#ffffff'], font:{color:'#ffffff'}, panel:'rgba(10,14,22,.5)',
+                    grade:{ brightness:1.0, contrast:1.05, saturation:1.05, gamma:1.0, tint:null }, sky:{ hue:0, sat:0, bright:0 } },
+  'tech-blue':    { label:'科技蓝大屏', background:'#020b1a', highlight:'#00ffd5', accent:['#00e5ff','#00ffa3','#ffd23f','#ff5d73'], font:{color:'#cfefff'}, panel:'rgba(6,20,45,.55)',
+                    grade:{ brightness:0.85, contrast:1.3, saturation:0.25, gamma:1.0, tint:['#0a6bd6', 0.22] }, sky:{ hue:-0.05, sat:0.1, bright:-0.25 } },
+  'aurora':       { label:'极光渐变', background:'#050816', highlight:'#7af5ff', accent:['#00d4ff','#7b2ff7','#00ffa3','#ff6ad5'], font:{color:'#e0f7ff'}, panel:'rgba(11,26,58,.55)',
+                    grade:{ brightness:0.7, contrast:1.2, saturation:0.3, gamma:1.1, tint:['#5b2ff7', 0.28] }, sky:{ hue:0.15, sat:0.2, bright:-0.3 } },
+  'hologram':     { label:'全息线框', background:'#000a0a', highlight:'#ffffff', accent:['#00ffd0','#7dfcff','#ffffff','#ff6b6b'], font:{color:'#9ffff0'}, panel:'rgba(0,32,31,.55)',
+                    grade:{ brightness:0.55, contrast:1.6, saturation:0.0, gamma:1.2, tint:['#00ffd0', 0.22] }, sky:{ hue:-0.15, sat:-0.3, bright:-0.5 } },
+  'dark-elegant': { label:'暗夜金', background:'#0d0d0f', highlight:'#ffd27a', accent:['#e8c27a','#ffffff','#9b8458','#d46a4c'], font:{color:'#f1e3c2'}, panel:'rgba(20,20,24,.6)',
+                    grade:{ brightness:0.7, contrast:1.25, saturation:0.15, gamma:1.05, tint:['#c9a45c', 0.2] }, sky:{ hue:0, sat:-0.4, bright:-0.4 } },
+  'sunset-warm':  { label:'日落暖调', background:'#1e1126', highlight:'#ffe29a', accent:['#ff9e64','#ff6b6b','#ffe29a','#c77dff'], font:{color:'#ffe9d6'}, panel:'rgba(45,20,50,.55)',
+                    grade:{ brightness:0.85, contrast:1.15, saturation:0.8, gamma:1.0, tint:['#ff6b3d', 0.2] }, sky:{ hue:0.4, sat:0.2, bright:-0.1 } },
+};
+if (!THEMES[CONFIG.theme]) CONFIG.theme = 'satellite';
+let THEME = THEMES[CONFIG.theme];
+
+const $ = id => document.getElementById(id);
+function fatal(msg) { $('loadErr').style.display = 'block'; $('loadErr').textContent = msg; document.querySelector('.spin').style.display = 'none'; $('loadMsg').textContent = '加载失败'; }
+function toast(msg) { $('toast').style.display = 'block'; $('toast').textContent = msg; }
+if (!window.Cesium) { fatal('CesiumJS 加载失败（cdn.jsdelivr.net），请检查网络后刷新。'); throw new Error('Cesium missing'); }
+
+/* ================================= DATA ================================== */
+// Terrarium DEM → CustomHeightmapTerrainProvider. height = R*256 + G + B/256 − 32768 (meters)
+let demFailures = 0;
+function createTerrariumTerrain() {
+  const N = CONFIG.samples, cache = new Map();
+  const canvas = new OffscreenCanvas(256, 256), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  function loadDem(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    if (cache.has(key)) return cache.get(key);
+    const url = CONFIG.demUrl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    const p = fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(b => createImageBitmap(b)).then(img => {
+        ctx.clearRect(0, 0, 256, 256); ctx.drawImage(img, 0, 0); const d = ctx.getImageData(0, 0, 256, 256).data;
+        const h = new Float32Array(256 * 256);
+        for (let i = 0; i < h.length; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+        return h;
+      }).catch(() => { cache.delete(key); if (++demFailures === 8) toast('部分地形瓦片加载失败，已用平面代替。'); return null; });
+    cache.set(key, p);
+    if (cache.size > 400) cache.delete(cache.keys().next().value);
+    return p;
+  }
+  return new Cesium.CustomHeightmapTerrainProvider({
+    width: N, height: N, tilingScheme: new Cesium.WebMercatorTilingScheme(),
+    credit: new Cesium.Credit('Terrain: Mapzen / AWS Terrain Tiles'),
+    callback: async (x, y, level) => {
+      const z = Math.min(level, CONFIG.demMaxZoom), s = 2 ** (level - z);
+      const ax = Math.floor(x / s), ay = Math.floor(y / s), ox = x - ax * s, oy = y - ay * s;
+      const src = await loadDem(z, ax, ay), out = new Float32Array(N * N);
+      if (!src) return out;
+      const sample = (u, v) => {   // bilinear in pixel space (pixel centers at +0.5)
+        u = Math.min(255, Math.max(0, u - 0.5)); v = Math.min(255, Math.max(0, v - 0.5));
+        const x0 = Math.floor(u), y0 = Math.floor(v), x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), fx = u - x0, fy = v - y0;
+        const a = src[y0 * 256 + x0], b = src[y0 * 256 + x1], c = src[y1 * 256 + x0], d = src[y1 * 256 + x1];
+        return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+      };
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++)
+        out[j * N + i] = Math.max(-500, sample((ox + i / (N - 1)) / s * 256, (oy + j / (N - 1)) / s * 256));
+      return out;
+    },
+  });
+}
+
+/* ================================ SCENE ================================== */
+const imageryProvider = new Cesium.UrlTemplateImageryProvider({
+  url: CONFIG.imageryUrl, maximumLevel: 18,
+  credit: new Cesium.Credit('Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'),
+});
+let imgErrors = 0;
+imageryProvider.errorEvent.addEventListener(() => { if (++imgErrors === 10) toast('部分影像瓦片加载失败（Esri），请检查网络。'); });
+
+const viewer = new Cesium.Viewer('cesium', {
+  baseLayer: new Cesium.ImageryLayer(imageryProvider),   // never let Viewer default to ion Bing imagery
+  terrainProvider: createTerrariumTerrain(),
+  baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false,
+  animation: false, timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
+  shouldAnimate: true, requestRenderMode: false,
+});
+const scene = viewer.scene, globe = scene.globe;
+// pixel ratio cap 2
+viewer.useBrowserRecommendedResolution = false;
+viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2) / (window.devicePixelRatio || 1);
+scene.verticalExaggeration = CONFIG.exaggeration;
+globe.enableLighting = true;
+globe.dynamicAtmosphereLighting = true;
+globe.dynamicAtmosphereLightingFromSun = true;
+globe.showGroundAtmosphere = true;
+globe.depthTestAgainstTerrain = true;
+globe.maximumScreenSpaceError = 1.6;
+globe.tileCacheSize = 300;
+scene.skyAtmosphere.show = true;
+scene.fog.enabled = true; scene.fog.density = 1.2e-4; scene.fog.minimumBrightness = 0.08;
+scene.highDynamicRange = false;
+scene.postProcessStages.fxaa.enabled = true;
+const tintLayer = { layer: null };
+
+/* ================================ LAYERS ================================= */
+const planeSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path fill="white" stroke="black" stroke-opacity=".35" stroke-width="1.5" d="M32 2c2.2 0 3.6 3.2 3.6 7.5v14.8l22.4 13.2v6.1l-22.4-7.1v12.8l7.2 5.2v5.1L32 60.5 21.2 63.6v-5.1l7.2-5.2V40.5L6 47.6v-6.1l22.4-13.2V9.5C28.4 5.2 29.8 2 32 2z"/></svg>`);
+const peakEntities = [];
+PEAKS.forEach(p => {
+  const top = Cesium.Cartesian3.fromDegrees(p.lng, p.lat, p.elev * CONFIG.exaggeration + 30);
+  peakEntities.push(viewer.entities.add({
+    name: p.name, position: top,
+    point: { pixelSize: 9, color: Cesium.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+    label: { text: `${p.name}\n${p.elev.toLocaleString('zh-CN')} m`, font: '600 15px "PingFang SC","Microsoft YaHei",sans-serif',
+      style: Cesium.LabelStyle.FILL_AND_OUTLINE, outlineWidth: 4, outlineColor: Cesium.Color.BLACK.withAlpha(0.75),
+      verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -14), showBackground: false,
+      disableDepthTestDistance: Number.POSITIVE_INFINITY, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 260000),
+      scaleByDistance: new Cesium.NearFarScalar(2e4, 1.0, 2.5e5, 0.6) },
+    polyline: { positions: [Cesium.Cartesian3.fromDegrees(p.lng, p.lat, p.elev - 400), top], width: 2,
+      material: new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.3, color: Cesium.Color.WHITE }) },
+  }));
+});
+
+let flight = null;   // { position, aircraft, route }
+function buildFlight(startJD) {
+  if (flight) { viewer.entities.remove(flight.aircraft); viewer.entities.remove(flight.route); viewer.entities.remove(flight.halo); }
+  const position = new Cesium.SampledPositionProperty();
+  position.setInterpolationOptions({ interpolationDegree: 3, interpolationAlgorithm: Cesium.HermitePolynomialApproximation });
+  const dt = CONFIG.flightMinutes * 60 / (ROUTE.length - 1);
+  ROUTE.forEach(([lng, lat, alt], i) => position.addSample(Cesium.JulianDate.addSeconds(startJD, i * dt, new Cesium.JulianDate()), Cesium.Cartesian3.fromDegrees(lng, lat, alt)));
+  const stopJD = Cesium.JulianDate.addSeconds(startJD, CONFIG.flightMinutes * 60, new Cesium.JulianDate());
+  const clock = viewer.clock;
+  clock.startTime = startJD.clone(); clock.stopTime = stopJD.clone(); clock.currentTime = startJD.clone();
+  clock.clockRange = Cesium.ClockRange.LOOP_STOP; clock.multiplier = CONFIG.clockMultiplier;
+  const avail = new Cesium.TimeIntervalCollection([new Cesium.TimeInterval({ start: startJD, stop: stopJD })]);
+  const c = Cesium.Color.fromCssColorString(THEME.accent[1]);
+  const aircraft = viewer.entities.add({
+    name: '航拍飞机', availability: avail, position,
+    billboard: { image: planeSvg, scale: 0.62, color: Cesium.Color.fromCssColorString(THEME.highlight),
+      alignedAxis: new Cesium.VelocityVectorProperty(position, true), disableDepthTestDistance: Number.POSITIVE_INFINITY },
+    path: { resolution: 5, leadTime: 0, trailTime: CONFIG.flightMinutes * 60 * 0.35, width: 12,
+      material: new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.22, taperPower: 0.6, color: c }) },
+  });
+  const halo = viewer.entities.add({ availability: avail, position,
+    point: { pixelSize: 26, color: c.withAlpha(0.25), disableDepthTestDistance: Number.POSITIVE_INFINITY } });
+  const pts = []; for (let i = 0; i <= 240; i++) pts.push(position.getValue(Cesium.JulianDate.addSeconds(startJD, i / 240 * CONFIG.flightMinutes * 60, new Cesium.JulianDate())));
+  const route = viewer.entities.add({ polyline: { positions: pts.filter(Boolean), width: 2,
+    material: new Cesium.PolylineDashMaterialProperty({ color: Cesium.Color.WHITE.withAlpha(0.55), dashLength: 18 }) } });
+  flight = { position, aircraft, route, halo };
+  if (following) viewer.trackedEntity = aircraft;
+}
+function jdForHour(h) {
+  const utc = h - CONFIG.utcOffset, base = Cesium.JulianDate.fromIso8601(CONFIG.date + 'T00:00:00Z');
+  return Cesium.JulianDate.addSeconds(base, utc * 3600, new Cesium.JulianDate());
+}
+function setHour(h) {
+  CONFIG.hour = h; const hh = Math.floor(h), mm = Math.round((h - hh) * 60);
+  $('hourLbl').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  buildFlight(jdForHour(h));
+}
+
+function applyTheme(key) {
+  THEME = THEMES[key]; CONFIG.theme = key; const t = THEME, g = t.grade;
+  const r = document.documentElement.style;
+  r.setProperty('--bg', t.background); r.setProperty('--fg', t.font.color); r.setProperty('--accent', t.accent[0]);
+  r.setProperty('--accent2', t.accent[1]); r.setProperty('--hl', t.highlight); r.setProperty('--panel', t.panel);
+  r.setProperty('--line', t.accent[0] + '40');
+  document.querySelectorAll('.sw').forEach(s => s.classList.toggle('active', s.dataset.key === key));
+  const base = viewer.imageryLayers.get(0);
+  Object.assign(base, { brightness: g.brightness, contrast: g.contrast, saturation: g.saturation, gamma: g.gamma });
+  if (tintLayer.layer) { viewer.imageryLayers.remove(tintLayer.layer, true); tintLayer.layer = null; }
+  if (g.tint) {   // 1×1 color tile stretched over the globe = cheap color overlay
+    const cv = document.createElement('canvas'); cv.width = cv.height = 1; const cx = cv.getContext('2d'); cx.fillStyle = g.tint[0]; cx.fillRect(0, 0, 1, 1);
+    tintLayer.layer = viewer.imageryLayers.addImageryProvider(new Cesium.SingleTileImageryProvider({ url: cv.toDataURL(), tileWidth: 1, tileHeight: 1 }));
+    tintLayer.layer.alpha = g.tint[1];
+  }
+  scene.skyAtmosphere.hueShift = t.sky.hue; scene.skyAtmosphere.saturationShift = t.sky.sat; scene.skyAtmosphere.brightnessShift = t.sky.bright;
+  globe.atmosphereHueShift = t.sky.hue; globe.atmosphereSaturationShift = t.sky.sat; globe.atmosphereBrightnessShift = t.sky.bright;
+  const fg = Cesium.Color.fromCssColorString(t.font.color), ac = Cesium.Color.fromCssColorString(t.accent[0]);
+  peakEntities.forEach((e, i) => {
+    e.label.fillColor = i === 0 ? Cesium.Color.fromCssColorString(t.highlight) : fg;
+    e.point.outlineColor = ac; e.point.color = i === 0 ? Cesium.Color.fromCssColorString(t.highlight) : Cesium.Color.WHITE;
+    e.polyline.material = new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.3, color: ac.withAlpha(0.9) });
+  });
+  if (flight) {
+    const c = Cesium.Color.fromCssColorString(t.accent[1]);
+    flight.aircraft.path.material = new Cesium.PolylineGlowMaterialProperty({ glowPower: 0.22, taperPower: 0.6, color: c });
+    flight.aircraft.billboard.color = Cesium.Color.fromCssColorString(t.highlight);
+    flight.halo.point.color = c.withAlpha(0.25);
+  }
+}
+
+/* ============================== INTERACTION ============================== */
+let following = false;
+const homeView = () => ({ destination: Cesium.Cartesian3.fromDegrees(CONFIG.home.lng, CONFIG.home.lat, CONFIG.home.height),
+  orientation: { heading: Cesium.Math.toRadians(CONFIG.home.heading), pitch: Cesium.Math.toRadians(CONFIG.home.pitch), roll: 0 } });
+$('pkList').innerHTML = PEAKS.map((p, i) => `<div class="pk" data-i="${i}"><i></i>${p.name}<span>${p.elev.toLocaleString('zh-CN')} m</span></div>`).join('');
+document.querySelectorAll('.pk').forEach(el => el.onclick = () => {
+  const p = PEAKS[+el.dataset.i]; setFollow(false);
+  viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(p.lng, p.lat, p.elev - 1500), 3500), {
+    offset: new Cesium.HeadingPitchRange(Cesium.Math.toRadians(200), Cesium.Math.toRadians(-18), 14000), duration: 3.5 });
+});
+function setFollow(on) {
+  following = on; viewer.trackedEntity = on && flight ? flight.aircraft : undefined;
+  $('follow').classList.toggle('on', on); $('follow').textContent = on ? '✈ 取消跟随' : '✈ 跟随飞机';
+  if (on && flight) flight.aircraft.viewFrom = new Cesium.Cartesian3(-9000, -9000, 4500);
+}
+$('follow').onclick = () => setFollow(!following);
+$('home').onclick = () => { setFollow(false); viewer.camera.flyTo({ ...homeView(), duration: 3 }); };
+$('play').onclick = () => { viewer.clock.shouldAnimate = !viewer.clock.shouldAnimate; $('play').textContent = viewer.clock.shouldAnimate ? '⏸ 暂停' : '▶ 播放'; $('play').classList.toggle('on', viewer.clock.shouldAnimate); };
+$('hour').value = CONFIG.hour; $('hour').oninput = e => setHour(+e.target.value);
+Object.entries(THEMES).forEach(([k, t]) => {
+  const s = document.createElement('div'); s.className = 'sw'; s.dataset.key = k; s.dataset.tip = t.label;
+  s.style.background = `linear-gradient(135deg, ${t.background} 0 40%, ${t.accent[0]} 40% 70%, ${t.accent[1]} 70%)`;
+  s.onclick = () => applyTheme(k); $('themes').appendChild(s);
+});
+// Picking peak labels → fly
+new Cesium.ScreenSpaceEventHandler(scene.canvas).setInputAction(m => {
+  const picked = scene.pick(m.position); const i = peakEntities.indexOf(picked?.id);
+  if (i >= 0) document.querySelectorAll('.pk')[i].click();
+}, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+/* ================================ ANIMATE ================================ */
+let lastPos = null, lastT = null, hudTick = 0;
+scene.postRender.addEventListener(() => {
+  if (!flight || ++hudTick % 10) return;
+  const now = viewer.clock.currentTime, p = flight.position.getValue(now); if (!p) return;
+  const carto = Cesium.Cartographic.fromCartesian(p);
+  $('hAlt').textContent = Math.round(carto.height).toLocaleString('zh-CN');
+  if (lastPos && lastT) { const dts = Cesium.JulianDate.secondsDifference(now, lastT);
+    if (dts > 0) $('hSpd').textContent = Math.round(Cesium.Cartesian3.distance(p, lastPos) / dts * 3.6).toLocaleString('zh-CN'); }
+  lastPos = p; lastT = now.clone();
+  let best = null, bd = Infinity; const lng = Cesium.Math.toDegrees(carto.longitude), lat = Cesium.Math.toDegrees(carto.latitude);
+  PEAKS.forEach(pk => { const d = Math.hypot((pk.lng - lng) * Math.cos(lat * Math.PI / 180), pk.lat - lat); if (d < bd) { bd = d; best = pk; } });
+  $('hNear').textContent = best.name;
+});
+// Pause the render loop while the tab is hidden
+document.addEventListener('visibilitychange', () => { viewer.useDefaultRenderLoop = !document.hidden; });
+
+// Loading overlay: hide when the first batch of tiles is done (or quickly so the intro flyTo is visible)
+let hidden = false;
+const hideLoading = () => { if (hidden) return; hidden = true; $('loading').classList.add('hide'); };
+globe.tileLoadProgressEvent.addEventListener(n => { if (n === 0 && globe.tilesLoaded) setTimeout(hideLoading, 300); });
+setTimeout(hideLoading, 3500);
+
+setHour(CONFIG.hour);
+applyTheme(CONFIG.theme);
+if (CONFIG.intro) {
+  viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(86.9, 18, 1.4e7) });
+  setTimeout(() => viewer.camera.flyTo({ ...homeView(), duration: 7, easingFunction: Cesium.EasingFunction.QUADRATIC_IN_OUT }), 1200);
+} else viewer.camera.setView(homeView());
+</script>
+</body>
+</html>

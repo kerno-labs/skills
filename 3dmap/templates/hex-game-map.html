@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+  hex-game-map.html — 六边形战略地图 (3dmap skill template)
+================================================================================
+  PURPOSE
+    A strategy-game hex board: axial-coordinate hex grid (radius 14 → 631
+    tiles), each tile an instanced hexagonal prism whose height & biome come
+    from seeded noise (deep water → snow). Instanced props (forests, mountain
+    peaks with snow caps, hills), castles & towns with waving faction flags,
+    territory rings, hover highlight + coordinate tooltip, click-to-select
+    tile info panel, A* path-finding drawn as an animated glowing route,
+    fog-of-war toggle (cloud puffs over unexplored tiles), perspective camera
+    with MapControls (left-drag pan, right-drag rotate, wheel zoom).
+
+  HOW TO CUSTOMIZE
+    - CONFIG : seed, radius, hex size, height step, sight range, counts,
+               camera. URL params: ?seed=7&theme=cyberpunk&fog=1
+    - THEME  : THEMES = tokens copied verbatim from themes/themes.json
+               (hex-game, low-poly, cyberpunk, vintage-paper). THEME_EXT adds
+               template-only tokens: per-biome colors (hex-game uses its own
+               `biomes`), ring style (`neon` per-biome glow), paper overlay,
+               clouds, sun direction.
+    - DATA   : BIOMES (names, move cost, resources), FACTIONS, CITY_NAMES.
+               classify(e, m) maps noise elevation/moisture → biome; replace
+               genTiles() with your own tile list ({q, r, biome, h}) to load a
+               designed map (e.g. from JSON).
+    - CAMERA : HOME position/target; MapControls limits in SCENE section.
+
+  KEY FUNCTIONS
+    hexToWorld(q,r) / hexDist(a,b) / neighbors(t)    axial hex math (pointy-top)
+    genTiles(seed)          terrain + settlements + territory (pure data)
+    buildWorld(seed)        instanced tiles, rings, props, castles, labels
+    refreshFog() / refreshRings()   recolor instances for fog / territory
+    astar(start, goal)      weighted A* on move costs; drawPath(path) renders it
+    selectTile(t) / setTheme(key) / focusTile(t)
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>群岛争霸 · 六边形战略地图</title>
+<style>
+  :root { --fg: #f4e7c5; --muted: rgba(244,231,197,.6); --panel: rgba(18,24,34,.55); --panel-border: rgba(255,211,77,.22);
+    --shadow: 0 12px 40px rgba(0,0,0,.4); --accent: #ffd34d; --hl: #ffd34d; --font: 'PingFang SC','Microsoft YaHei',sans-serif; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b2433; color: var(--fg); font-family: var(--font); }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; outline: none; transition: filter .4s; }
+  .panel { position: fixed; z-index: 10; background: var(--panel); color: var(--fg); border: 1px solid var(--panel-border); border-radius: 16px;
+    box-shadow: var(--shadow); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    transition: background .4s, border-color .4s, color .4s; }
+  /* title */
+  #title { top: 18px; left: 18px; padding: 14px 18px; min-width: 300px; }
+  #title h1 { margin: 0; font-size: 24px; letter-spacing: 3px; display: flex; align-items: center; gap: 10px; }
+  #title h1 .crest { width: 34px; height: 38px; display: grid; place-items: center; font-size: 18px; color: #1b2433;
+    background: linear-gradient(160deg, var(--hl), var(--accent)); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  #title .sub { font-size: 12px; color: var(--muted); margin-top: 3px; letter-spacing: 1px; }
+  #title .stats { display: flex; gap: 16px; margin-top: 10px; }
+  #title .stats b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  #title .stats span { font-size: 11px; color: var(--muted); }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #1b1b1b; font-weight: 700; letter-spacing: 1px; }
+  /* themes */
+  #themes { top: 18px; right: 18px; padding: 8px; display: flex; gap: 4px; }
+  #themes button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 7px 11px 7px 7px; border-radius: 11px; font-size: 12px;
+    transition: background .2s; white-space: nowrap; }
+  #themes button:hover { background: rgba(127,127,127,.18); }
+  #themes button.on { background: rgba(127,127,127,.28); font-weight: 700; }
+  #themes .sw { width: 20px; height: 22px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  /* legend */
+  #legend { left: 18px; bottom: 18px; padding: 12px 14px; font-size: 12px; width: 220px; }
+  #legend h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 1px; display: flex; justify-content: space-between; }
+  #legend h3 small { font-weight: 400; color: var(--muted); }
+  #legend .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+  #legend .row { display: flex; align-items: center; gap: 6px; }
+  #legend .row em { margin-left: auto; font-style: normal; color: var(--muted); font-size: 11px; }
+  #legend .hex { width: 12px; height: 13px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  #legend .fac { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  #legend .flag { width: 14px; height: 10px; border-radius: 2px; }
+  #legend .sep { border-top: 1px dashed rgba(127,127,127,.35); margin: 8px 0 6px; }
+  /* toolbar */
+  #toolbar { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px; display: flex; gap: 6px; }
+  #toolbar button { all: unset; cursor: pointer; padding: 9px 13px; border-radius: 11px; font-size: 13px; font-weight: 600; white-space: nowrap;
+    background: rgba(127,127,127,.14); transition: background .2s, transform .15s, box-shadow .2s; }
+  #toolbar button:hover { transform: translateY(-2px); background: rgba(127,127,127,.26); }
+  #toolbar button.on { background: var(--accent); color: #141414; box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 60%, transparent); }
+  /* info panel */
+  #info { right: 18px; top: 84px; width: 270px; padding: 14px 16px; font-size: 12px; opacity: 0; transform: translateX(16px); pointer-events: none;
+    transition: opacity .3s, transform .3s; }
+  #info.show { opacity: 1; transform: none; pointer-events: auto; }
+  #info .hd { display: flex; align-items: center; gap: 10px; }
+  #info .hd .hex { width: 34px; height: 38px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  #info .hd b { font-size: 18px; display: block; }
+  #info .hd span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #info .kv { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed rgba(127,127,127,.28); }
+  #info .kv b { font-variant-numeric: tabular-nums; }
+  #info .res { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 4px; text-align: center; }
+  #info .res div { background: rgba(127,127,127,.14); border-radius: 9px; padding: 6px 0; }
+  #info .res b { display: block; font-size: 14px; }
+  #info .res span { font-size: 10px; color: var(--muted); }
+  #info .btns { display: flex; gap: 6px; margin-top: 10px; }
+  #info .btns button { all: unset; cursor: pointer; flex: 1; text-align: center; padding: 7px 0; border-radius: 9px; font-weight: 700; background: rgba(127,127,127,.18); }
+  #info .btns button:hover { background: var(--accent); color: #141414; }
+  #info .close { position: absolute; right: 10px; top: 8px; cursor: pointer; color: var(--muted); font-size: 16px; }
+  /* route */
+  #route { right: 18px; bottom: 18px; width: 270px; padding: 12px 16px; font-size: 12px; }
+  #route h3 { margin: 0 0 6px; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  #route h3 button { all: unset; cursor: pointer; font-size: 11px; color: var(--muted); }
+  #route .line { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  #route .dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+  #route .nums { display: flex; gap: 8px; margin-top: 8px; }
+  #route .nums div { flex: 1; background: rgba(127,127,127,.14); border-radius: 9px; padding: 6px 8px; }
+  #route .nums b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  #route .nums span { font-size: 10px; color: var(--muted); }
+  #route .tip { margin-top: 6px; color: var(--muted); font-size: 11px; }
+  /* labels & tooltip */
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 6; }
+  .city { position: absolute; left: 0; top: 0; will-change: transform; }
+  .city > div { transform: translate(-50%, -100%); display: flex; align-items: center; gap: 5px; white-space: nowrap; padding: 3px 9px 3px 4px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; background: var(--panel); border: 1px solid var(--panel-border); box-shadow: 0 4px 14px rgba(0,0,0,.25);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .city i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; background: var(--c); color: #111; }
+  .city.capital > div { font-size: 13px; padding: 4px 11px 4px 5px; }
+  .city small { font-weight: 400; color: var(--muted); font-size: 10px; }
+  #tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 7px 11px; border-radius: 10px; font-size: 12px; white-space: nowrap;
+    background: var(--panel); border: 1px solid var(--panel-border); box-shadow: var(--shadow); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    opacity: 0; transition: opacity .12s; }
+  #tooltip .c { font-variant-numeric: tabular-nums; color: var(--hl); font-weight: 700; }
+  #hint { position: fixed; top: 74px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--muted); z-index: 5; pointer-events: none; letter-spacing: 1px; }
+  /* vintage paper overlay + compass */
+  #paper { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .5s; mix-blend-mode: multiply; }
+  #paper.on { opacity: 1; }
+  #compass { position: fixed; left: 26px; top: 190px; width: 110px; height: 110px; z-index: 5; opacity: 0; transition: opacity .5s; pointer-events: none; }
+  #compass.on { opacity: .85; }
+  /* loading / error */
+  #loading, #error { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: radial-gradient(#26344a, #121822); color: #f4e7c5; transition: opacity .6s; }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  #loading .box { text-align: center; letter-spacing: 3px; }
+  #loading .hexs { display: flex; gap: 6px; justify-content: center; margin-bottom: 16px; }
+  #loading .hexs div { width: 22px; height: 25px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: #ffd34d; animation: pulse 1.2s infinite; }
+  #loading .hexs div:nth-child(2) { animation-delay: .2s; background: #7cbf55; } #loading .hexs div:nth-child(3) { animation-delay: .4s; background: #3f8fc4; }
+  @keyframes pulse { 0%,100% { transform: translateY(0); opacity: .5; } 50% { transform: translateY(-8px); opacity: 1; } }
+  #error { display: none; } #error.show { display: grid; }
+  #error .box { max-width: 460px; padding: 24px 28px; border-radius: 16px; background: rgba(0,0,0,.35); border: 1px solid rgba(232,80,91,.5); }
+  #error h2 { margin: 0 0 8px; color: #ff8a8a; }
+  #error button { margin-top: 14px; padding: 8px 18px; border: 0; border-radius: 10px; background: #ffd34d; font-weight: 700; cursor: pointer; }
+  @media (max-width: 900px) { #legend, #hint, #compass { display: none; } #themes { top: auto; bottom: 74px; right: 50%; transform: translateX(50%); } #route { display: none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+<div id="paper"></div>
+<svg id="compass" viewBox="-50 -50 100 100">
+  <g fill="none" stroke="#6b4a2b" stroke-width="1.2"><circle r="44"/><circle r="38" stroke-dasharray="2 3"/></g>
+  <g fill="#6b4a2b"><path d="M0-46 6-6 0 0-6-6Z"/><path d="M0 46 6 6 0 0-6 6Z" fill="#c58b2a"/><path d="M46 0 6 6 0 0 6-6Z" fill="#c58b2a"/><path d="M-46 0-6 6 0 0-6-6Z"/></g>
+  <text y="-30" text-anchor="middle" font-size="9" fill="#a8322d" font-weight="700">北</text>
+</svg>
+<div id="labels"></div>
+<div id="tooltip"></div>
+
+<div id="title" class="panel">
+  <h1><span class="crest">⚔</span>群岛争霸 <span class="badge">示例数据</span></h1>
+  <div class="sub">六边形战略地图 · Hex Strategy Map</div>
+  <div class="stats">
+    <div><b id="stTiles">0</b><span>地块</span></div>
+    <div><b id="stLand">0%</b><span>陆地</span></div>
+    <div><b id="stCities">0</b><span>城池</span></div>
+    <div><b id="stSeed">0</b><span>种子</span></div>
+  </div>
+</div>
+<div id="themes" class="panel"></div>
+<div id="hint">左键拖拽平移 · 右键旋转 · 滚轮缩放 · 点击地块查看详情</div>
+
+<div id="legend" class="panel">
+  <h3>地形 <small>移动消耗</small></h3>
+  <div class="grid" id="legendBiomes"></div>
+  <div class="sep"></div>
+  <h3>势力</h3>
+  <div id="legendFactions"></div>
+</div>
+
+<div id="info" class="panel"><span class="close" id="infoClose">✕</span><div id="infoBody"></div></div>
+
+<div id="route" class="panel">
+  <h3>🧭 行军路线 <button id="btnClearPath">清除</button></h3>
+  <div id="routeBody"></div>
+</div>
+
+<div id="toolbar" class="panel">
+  <button id="btnPath">🧭 寻路模式</button>
+  <button id="btnFog">🌫 战争迷雾</button>
+  <button id="btnTerritory" class="on">🚩 势力范围</button>
+  <button id="btnRegen">🎲 重新生成</button>
+  <button id="btnReset">⟲ 重置视角</button>
+</div>
+
+<div id="loading"><div class="box"><div class="hexs"><div></div><div></div><div></div></div>正在绘制战略地图…</div></div>
+<div id="error"><div class="box"><h2>地图加载失败</h2><div class="msg">未知错误</div><button onclick="location.reload()">重新加载</button></div></div>
+
+<script>
+  window.__mapFail = function (msg) {
+    var l = document.getElementById('loading'); if (l) l.classList.add('hidden');
+    var e = document.getElementById('error'); e.querySelector('.msg').textContent = msg; e.classList.add('show');
+  };
+  setTimeout(function () { if (!window.__MAP_READY) window.__mapFail('加载超时：无法从 CDN（cdn.jsdelivr.net）获取 three.js，请检查网络后刷新。'); }, 20000);
+</script>
+
+<script type="module" onerror="window.__mapFail('模块加载失败：无法从 CDN 获取 three.js（请检查网络 / 代理）。')">
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+/* =============================================================================
+   CONFIG
+============================================================================= */
+const params = new URLSearchParams(location.search);
+const CONFIG = {
+  seed: Number(params.get('seed')) || 1127,
+  theme: params.get('theme') || 'hex-game',
+  radius: 14,            // axial radius → 3r(r+1)+1 tiles (631)
+  hexSize: 1,            // center → corner distance (pointy-top)
+  gap: 0.05,             // visual gap between prisms
+  heightStep: 0.17,      // terrace height per elevation level
+  sightRange: 4,         // fog-of-war reveal radius around player settlements
+  castles: 3, towns: 5,
+  fog: params.get('fog') === '1',
+  light: { ambient: 1.0, hemi: 1.0, sun: 2.4 },
+  bloomThresholdMin: 0.5,
+};
+
+/* =============================================================================
+   THEME — tokens copied from themes/themes.json + template extension
+============================================================================= */
+const THEMES = {
+  'hex-game': {
+    label: '六边形战棋', family: ['stylized'], background: '#1b2433', backgroundGradient: ['#26344a', '#121822'],
+    fog: { color: '#1b2433', near: 50, far: 200 },
+    biomes: { deepWater: '#1f5f8b', water: '#3f8fc4', sand: '#e8d39a', grass: '#7cbf55', forest: '#3f7d3a', hill: '#9b8a6a', mountain: '#7a7a7a', snow: '#f4f6f8' },
+    land: { top: '#7cbf55', side: '#5d4a35', flatShading: true }, border: { color: '#0e131b', glow: null, width: 1 }, highlight: '#ffd34d',
+    accent: ['#ffd34d', '#e8505b', '#4ecdc4', '#ffffff'], ramp: ['#1f5f8b', '#e8d39a', '#7cbf55', '#7a7a7a', '#f4f6f8'],
+    lights: { ambient: ['#ffffff', 0.5], directional: ['#fff1d0', 1.2] }, postfx: { softShadows: true }, effects: ['clouds', 'selectionRing'],
+    font: { family: "'Cinzel','PingFang SC',serif", color: '#f4e7c5' },
+  },
+  'low-poly': {
+    label: '低多边形卡通', family: ['stylized'], background: '#bfe6ff', backgroundGradient: ['#d9f1ff', '#9fd3f5'],
+    fog: { color: '#bfe6ff', near: 60, far: 220 },
+    land: { top: '#8bd16a', side: '#c9a46a', flatShading: true, roughness: 1 }, water: '#4fb3e8',
+    border: { color: '#ffffff', glow: null, width: 1 }, highlight: '#ffcf33',
+    accent: ['#ff7a59', '#ffcf33', '#5ec2ff', '#8bd16a'], ramp: ['#e8f5c8', '#bfe39a', '#8bd16a', '#56a845', '#2f7a35'],
+    lights: { ambient: ['#ffffff', 0.6], directional: ['#fff4d6', 1.3], hemisphere: ['#bfe6ff', '#8a6d3b', 0.5] },
+    postfx: { softShadows: true }, effects: ['clouds', 'water'], font: { family: "'Baloo 2','PingFang SC',sans-serif", color: '#2b3a55' },
+  },
+  'cyberpunk': {
+    label: '赛博朋克霓虹', family: ['dataviz', 'geo', 'stylized'], background: '#0b0014', backgroundGradient: ['#1a0033', '#05000a'],
+    fog: { color: '#12001f', near: 60, far: 350 },
+    land: { top: '#1d0b3a', side: '#0e0420', opacity: 0.95, metalness: 0.6, roughness: 0.3 },
+    border: { color: '#ff2bd6', glow: '#ff00c8', width: 2 }, highlight: '#fff200',
+    accent: ['#ff2bd6', '#00f0ff', '#fff200', '#7c3aff'], ramp: ['#2a0a4a', '#6a00a8', '#c400ff', '#ff2bd6', '#ffb3f0'],
+    lights: { ambient: ['#7c3aff', 0.5], directional: ['#ff7ae0', 1.0] },
+    postfx: { bloom: { strength: 1.6, radius: 0.5, threshold: 0.1 }, chromaticAberration: 0.002 }, effects: ['gridFloor', 'borderFlow', 'glitch'],
+    font: { family: "'Orbitron','PingFang SC',sans-serif", color: '#ffd6f6' },
+  },
+  'vintage-paper': {
+    label: '复古纸质', family: ['dataviz', 'stylized'], background: '#efe2c4', backgroundGradient: ['#f4e9d0', '#d9c49a'], fog: null,
+    land: { top: '#e6d3a8', side: '#b89a64', paperTexture: true, roughness: 1 }, water: '#c9d6c2',
+    border: { color: '#6b4a2b', glow: null, width: 1.4, dashed: false }, highlight: '#a8322d',
+    accent: ['#a8322d', '#2f5d62', '#6b4a2b', '#c58b2a'], ramp: ['#f1e4c3', '#dcc18e', '#c39a5a', '#9b6b38', '#6b4a2b'],
+    lights: { ambient: ['#fff4dc', 0.8], directional: ['#fff0cc', 0.6] }, postfx: { vignette: 0.45, sepia: 0.25, grain: 0.06 },
+    effects: ['compassRose', 'hatching'], font: { family: "'Ma Shan Zheng','IM Fell English',serif", color: '#4a3320' },
+  },
+};
+// Template-only tokens. `biomes` falls back to THEMES[key].biomes when omitted.
+const THEME_EXT = {
+  'hex-game': { ring: { color: '#0e131b', opacity: 0.45 }, side: '#5d4a35', slab: '#2a2219', trim: '#ffd34d', trunk: '#5d4a35', stone: '#b9b2a6',
+    path: '#ffd34d', fogTint: '#1b2433', fogPuff: '#cfd6e2', clouds: true, sunDir: [40, 70, 25], dark: true },
+  'low-poly': { biomes: { deepWater: '#2f86c4', water: '#56b8ec', sand: '#f6dd9b', grass: '#8bd16a', forest: '#4f9e47', hill: '#c2ad7c', mountain: '#a39484', snow: '#ffffff' },
+    ring: { color: '#ffffff', opacity: 0.5 }, side: '#c9a46a', slab: '#c9a46a', trim: '#ffffff', trunk: '#8a5a3c', stone: '#efe6d6',
+    path: '#ff7a59', fogTint: '#9fb8cc', fogPuff: '#ffffff', clouds: true, sunDir: [45, 80, 30], dark: false },
+  'cyberpunk': { biomes: { deepWater: '#07021a', water: '#120a3a', sand: '#2e1240', grass: '#1d0b3a', forest: '#170733', hill: '#28104d', mountain: '#33145f', snow: '#4d2386' },
+    ring: { neon: { deepWater: '#2a37ff', water: '#00f0ff', sand: '#fff200', grass: '#ff2bd6', forest: '#c400ff', hill: '#ff7ae0', mountain: "#7c3aff", snow: "#ffffff" }, opacity: 0.85 },
+    side: '#0e0420', slab: '#0e0420', trim: '#ff2bd6', trunk: '#3a1a5a', stone: '#3a2a5a', path: '#00f0ff', fogTint: '#05000a', fogPuff: '#3a1a6a',
+    clouds: false, grid: true, emissiveProps: true, lightBoost: 0.55, sunDir: [-40, 60, 30], dark: true },
+  'vintage-paper': { biomes: { deepWater: '#9fb5a8', water: '#c4d3bd', sand: '#efe2c4', grass: '#d8c897', forest: '#9aa271', hill: '#c4a574', mountain: '#a08560', snow: '#f6efdc' },
+    ring: { color: '#6b4a2b', opacity: 0.55 }, side: '#b89a64', slab: '#8a6a3e', trim: '#6b4a2b', trunk: '#6b4a2b', stone: '#e6d3a8',
+    path: '#a8322d', fogTint: '#d9c49a', fogPuff: '#f4e9d0', clouds: false, paper: true, sunDir: [40, 80, 30], dark: false },
+};
+let THEME_KEY = THEMES[CONFIG.theme] ? CONFIG.theme : 'hex-game';
+let THEME = THEMES[THEME_KEY];
+const EXT = () => THEME_EXT[THEME_KEY];
+const biomeColors = () => EXT().biomes || THEME.biomes;
+
+/* =============================================================================
+   DATA — RNG, noise, hex math, biomes, factions (示例数据)
+============================================================================= */
+function mulberry32(a) {
+  return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function createNoise2D(rng) {
+  const p = new Uint8Array(256); for (let i = 0; i < 256; i++) p[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  const perm = new Uint8Array(512); for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const G = [[1,1],[-1,1],[1,-1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]], F2 = 0.5 * (Math.sqrt(3) - 1), G2 = (3 - Math.sqrt(3)) / 6;
+  return (xin, yin) => {
+    const s = (xin + yin) * F2, i = Math.floor(xin + s), j = Math.floor(yin + s), t = (i + j) * G2;
+    const x0 = xin - (i - t), y0 = yin - (j - t), i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
+    const x1 = x0 - i1 + G2, y1 = y0 - j1 + G2, x2 = x0 - 1 + 2 * G2, y2 = y0 - 1 + 2 * G2, ii = i & 255, jj = j & 255;
+    let n = 0, tt, g;
+    tt = 0.5 - x0 * x0 - y0 * y0; if (tt > 0) { g = G[perm[ii + perm[jj]] & 7]; tt *= tt; n += tt * tt * (g[0] * x0 + g[1] * y0); }
+    tt = 0.5 - x1 * x1 - y1 * y1; if (tt > 0) { g = G[perm[ii + i1 + perm[jj + j1]] & 7]; tt *= tt; n += tt * tt * (g[0] * x1 + g[1] * y1); }
+    tt = 0.5 - x2 * x2 - y2 * y2; if (tt > 0) { g = G[perm[ii + 1 + perm[jj + 1]] & 7]; tt *= tt; n += tt * tt * (g[0] * x2 + g[1] * y2); }
+    return 70 * n;
+  };
+}
+const fbm = (noise, x, y, oct = 4) => { let a = 1, f = 1, s = 0, n = 0; for (let i = 0; i < oct; i++) { s += a * noise(x * f, y * f); n += a; a *= 0.5; f *= 2; } return s / n; };
+
+// --- axial hex math (pointy-top) ---
+const SQRT3 = Math.sqrt(3);
+const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+const hexToWorld = (q, r) => [CONFIG.hexSize * SQRT3 * (q + r / 2), CONFIG.hexSize * 1.5 * r];
+const hexDist = (a, b) => (Math.abs(a.q - b.q) + Math.abs(a.q + a.r - b.q - b.r) + Math.abs(a.r - b.r)) / 2;
+const key = (q, r) => q + ',' + r;
+
+const BIOMES = {
+  deepWater: { name: '深海', cost: Infinity, res: [3, 0, 0, 0] },
+  water:     { name: '浅海', cost: Infinity, res: [5, 0, 0, 0] },
+  sand:      { name: '沙滩', cost: 1, res: [2, 0, 1, 1] },
+  grass:     { name: '草原', cost: 1, res: [6, 1, 1, 0] },
+  forest:    { name: '森林', cost: 2, res: [3, 6, 0, 0] },
+  hill:      { name: '丘陵', cost: 2, res: [2, 1, 5, 2] },
+  mountain:  { name: '山地', cost: 4, res: [0, 0, 6, 4] },
+  snow:      { name: '雪峰', cost: 5, res: [0, 0, 3, 6] },
+};
+const BIOME_ORDER = ['deepWater', 'water', 'sand', 'grass', 'forest', 'hill', 'mountain', 'snow'];
+const FACTIONS = [{ name: '金狮王国', short: '金' }, { name: '赤焰联盟', short: '赤' }, { name: '碧海共和', short: '碧' }];
+const CAPITAL_NAMES = ['落日王都', '赤焰堡', '潮汐城'];
+const TOWN_NAMES = ['白石镇', '风语村', '铁砧集', '翠林镇', '灯塔港', '鹰巢哨', '麦浪庄'];
+const factionColor = i => THEME.accent[i % 3];
+
+/** Elevation e (0..1) + moisture m (0..1) → biome key. */
+function classify(e, m) {
+  if (e < 0.30) return 'deepWater';
+  if (e < 0.40) return 'water';
+  if (e < 0.435) return 'sand';
+  if (e < 0.64) return m > 0.52 ? "forest" : "grass";
+  if (e < 0.72) return "hill";
+  if (e < 0.80) return "mountain";
+  return 'snow';
+}
+
+/** Pure data: tiles, settlements, territory. Replace with your own map if needed. */
+function genTiles(seed) {
+  const rng = mulberry32(seed), noise = createNoise2D(mulberry32(seed ^ 0x51ed270b)), noise2 = createNoise2D(mulberry32(seed ^ 0x2545f491));
+  const R = CONFIG.radius, tiles = [], map = new Map();
+  for (let q = -R; q <= R; q++) for (let r = Math.max(-R, -q - R); r <= Math.min(R, -q + R); r++) {
+    const [x, z] = hexToWorld(q, r), d = hexDist({ q: 0, r: 0 }, { q, r }) / R;
+    let e = fbm(noise, x * 0.055 + 3, z * 0.055 - 5, 5) * 0.5 + 0.5;
+    e = e * 1.0 + 0.24 - Math.pow(d, 2.4) * 0.5;
+    const m = fbm(noise2, x * 0.08, z * 0.08, 3) * 0.5 + 0.5;
+    const biome = classify(e, m), water = biome === 'deepWater' || biome === 'water';
+    const level = water ? 0 : Math.max(0, Math.floor((e - 0.40) / 0.03));
+    const h = biome === 'deepWater' ? 0.22 : biome === 'water' ? 0.36 : 0.55 + level * CONFIG.heightStep;
+    const t = { q, r, x, z, e, m, biome, h, water, idx: tiles.length, owner: null, settlement: null, visible: true,
+      res: BIOMES[biome].res.map(v => Math.round(v * (0.6 + rng() * 0.8) * 10)) };
+    tiles.push(t); map.set(key(q, r), t);
+  }
+  // Settlements: greedy, spaced, preferring grass near the coast
+  const shuffled = tiles.filter(t => ['grass', 'sand', 'hill'].includes(t.biome) && hexDist(t, { q: 0, r: 0 }) < R - 1)
+    .map(t => ({ t, s: rng() + (t.biome === 'grass' ? 0.5 : 0) })).sort((a, b) => b.s - a.s).map(o => o.t);
+  const settlements = [];
+  const place = (count, spacing, type) => {
+    for (const t of shuffled) {
+      if (settlements.filter(s => s.type === type).length >= count) break;
+      if (t.settlement || settlements.some(s => hexDist(s.tile, t) < (s.type === 'capital' && type === 'capital' ? spacing : 4))) continue;
+      const s = { tile: t, type }; t.settlement = s; settlements.push(s);
+    }
+  };
+  place(CONFIG.castles, 9, 'capital');
+  place(CONFIG.towns, 4, 'town');
+  const capitals = settlements.filter(s => s.type === 'capital');
+  capitals.forEach((s, i) => { s.faction = i; s.name = CAPITAL_NAMES[i % CAPITAL_NAMES.length]; });
+  let ti = 0;
+  settlements.filter(s => s.type === 'town').forEach(s => {
+    const near = capitals.reduce((b, c) => (hexDist(c.tile, s.tile) < hexDist(b.tile, s.tile) ? c : b), capitals[0]);
+    s.faction = near ? near.faction : 0; s.name = TOWN_NAMES[ti++ % TOWN_NAMES.length];
+  });
+  // Territory: land tiles within 3 of a town or 5 of a capital belong to the nearest one
+  for (const t of tiles) {
+    if (t.water) continue;
+    let best = null, bd = Infinity;
+    for (const s of settlements) { const d = hexDist(s.tile, t), lim = s.type === 'capital' ? 5 : 3; if (d <= lim && d < bd) { bd = d; best = s; } }
+    if (best) t.owner = best.faction;
+  }
+  return { tiles, map, settlements, rng };
+}
+const neighbors = (W, t) => DIRS.map(([dq, dr]) => W.map.get(key(t.q + dq, t.r + dr))).filter(Boolean);
+
+/** Weighted A* (cost of entering a tile = BIOMES[b].cost, water impassable). */
+function astar(W, start, goal) {
+  if (!start || !goal || start.water || goal.water) return null;
+  const open = [start], came = new Map(), g = new Map([[start, 0]]), f = new Map([[start, hexDist(start, goal)]]), closed = new Set();
+  while (open.length) {
+    let bi = 0; for (let i = 1; i < open.length; i++) if (f.get(open[i]) < f.get(open[bi])) bi = i;
+    const cur = open.splice(bi, 1)[0];
+    if (cur === goal) { const path = [cur]; let c = cur; while (came.has(c)) { c = came.get(c); path.unshift(c); } return { path, cost: g.get(goal) }; }
+    closed.add(cur);
+    for (const nb of neighbors(W, cur)) {
+      const cost = nb.settlement ? 1 : BIOMES[nb.biome].cost;
+      if (!isFinite(cost) || closed.has(nb)) continue;
+      const ng = g.get(cur) + cost;
+      if (ng < (g.get(nb) ?? Infinity)) { came.set(nb, cur); g.set(nb, ng); f.set(nb, ng + hexDist(nb, goal)); if (!open.includes(nb)) open.push(nb); }
+    }
+  }
+  return null;
+}
+
+/* =============================================================================
+   SCENE — renderer, camera, MapControls, lights, post-fx
+============================================================================= */
+const container = document.getElementById('app');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { window.__mapFail('当前浏览器不支持 WebGL，无法渲染 3D 地图。'); throw e; }
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 600);
+const HOME = { pos: new THREE.Vector3(0, 40, 36), target: new THREE.Vector3(0, 0, 1.5) };
+camera.position.set(0, 70, 75);
+const controls = new MapControls(camera, renderer.domElement);
+controls.target.copy(HOME.target);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.screenSpacePanning = false;
+controls.minDistance = 8; controls.maxDistance = 90; controls.maxPolarAngle = 1.3;
+
+const hemi = new THREE.HemisphereLight(), amb = new THREE.AmbientLight(), sun = new THREE.DirectionalLight();
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 200 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2.5;
+scene.add(hemi, amb, sun, sun.target);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1.2, 0.5, 0.3);
+composer.addPass(bloomPass); composer.addPass(new OutputPass());
+let useBloom = false;
+
+function resize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  const pr = Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight);
+  composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize); resize();
+
+function backgroundTexture(T, X) {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  const [a, b] = T.backgroundGradient || [T.background, T.background];
+  const rg = g.createRadialGradient(256, 230, 20, 256, 256, 400); rg.addColorStop(0, a); rg.addColorStop(1, b);
+  g.fillStyle = rg; g.fillRect(0, 0, 512, 512);
+  if (X.paper) {                                   // paper fibres + stains
+    const rng = mulberry32(7);
+    for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(90,60,30,${rng() * 0.06})`; g.fillRect(rng() * 512, rng() * 512, 1 + rng() * 2, 1); }
+    for (let i = 0; i < 14; i++) { const x = rng() * 512, y = rng() * 512, r = 20 + rng() * 60, s = g.createRadialGradient(x, y, 0, x, y, r);
+      s.addColorStop(0, 'rgba(150,110,60,.08)'); s.addColorStop(1, 'rgba(150,110,60,0)'); g.fillStyle = s; g.fillRect(x - r, y - r, r * 2, r * 2); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function paperOverlay() {           // CSS overlay used by vintage-paper: grain + vignette
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), rng = mulberry32(3);
+  const img = g.createImageData(256, 256);
+  for (let i = 0; i < img.data.length; i += 4) { const v = 200 + rng() * 55; img.data[i] = v; img.data[i + 1] = v * 0.96; img.data[i + 2] = v * 0.88; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  return `radial-gradient(ellipse at center, rgba(255,255,255,0) 50%, rgba(90,60,25,.45) 100%), url(${c.toDataURL()})`;
+}
+const luminance = hex => { const c = new THREE.Color(hex); return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; };
+
+function applySceneTheme() {
+  const T = THEME, X = EXT();
+  if (scene.background) scene.background.dispose();
+  scene.background = backgroundTexture(T, X);
+  scene.fog = T.fog ? new THREE.Fog(T.fog.color, T.fog.near, T.fog.far) : null;
+  amb.color.set(T.lights.ambient[0]); amb.intensity = T.lights.ambient[1] * CONFIG.light.ambient;
+  const hl = T.lights.hemisphere || [T.backgroundGradient?.[0] || T.background, X.side, 0.5];
+  hemi.color.set(hl[0]); hemi.groundColor.set(hl[1]); hemi.intensity = hl[2] * CONFIG.light.hemi;
+  sun.color.set(T.lights.directional[0]); sun.intensity = T.lights.directional[1] * CONFIG.light.sun * (X.paper ? 1.8 : 1) * (X.lightBoost || 1);
+  sun.position.set(...X.sunDir).normalize().multiplyScalar(80);
+  useBloom = !!T.postfx?.bloom;
+  if (useBloom) Object.assign(bloomPass, { strength: T.postfx.bloom.strength * 0.6, radius: T.postfx.bloom.radius, threshold: Math.max(T.postfx.bloom.threshold, CONFIG.bloomThresholdMin) });
+  renderer.domElement.style.filter = T.postfx?.sepia ? `sepia(${T.postfx.sepia}) contrast(1.03)` : '';
+  const paper = document.getElementById('paper');
+  paper.classList.toggle('on', !!X.paper); if (X.paper && !paper.style.background) paper.style.background = paperOverlay();
+  document.getElementById('compass').classList.toggle('on', T.effects.includes('compassRose'));
+  // UI vars
+  const dark = X.dark, s = document.documentElement.style;
+  s.setProperty('--fg', T.font.color);
+  s.setProperty('--muted', dark ? 'rgba(255,255,255,.55)' : 'rgba(60,45,30,.6)');
+  s.setProperty('--panel', X.paper ? 'rgba(244,233,208,.72)' : dark ? 'rgba(14,18,28,.55)' : 'rgba(255,255,255,.58)');
+  s.setProperty('--panel-border', X.paper ? 'rgba(107,74,43,.45)' : dark ? `color-mix(in srgb, ${T.highlight} 28%, transparent)` : 'rgba(255,255,255,.85)');
+  s.setProperty('--shadow', dark ? '0 12px 40px rgba(0,0,0,.45)' : '0 12px 36px rgba(60,50,30,.18)');
+  s.setProperty('--accent', T.accent[0]); s.setProperty('--hl', T.highlight);
+  s.setProperty('--font', T.font.family + ", 'PingFang SC', 'Microsoft YaHei', sans-serif");
+  document.body.style.background = T.background;
+  const B = biomeColors();
+  document.getElementById('legendBiomes').innerHTML = BIOME_ORDER.map(k =>
+    `<div class="row"><span class="hex" style="background:${B[k]}"></span>${BIOMES[k].name}<em>${isFinite(BIOMES[k].cost) ? BIOMES[k].cost : '—'}</em></div>`).join('');
+  document.getElementById('legendFactions').innerHTML = FACTIONS.map((f, i) =>
+    `<div class="fac"><span class="flag" style="background:${factionColor(i)}"></span>${f.name}${i === 0 ? ' <small style="color:var(--muted)">（玩家）</small>' : ''}</div>`).join('');
+  document.querySelectorAll('#themes button').forEach(b => b.classList.toggle('on', b.dataset.key === THEME_KEY));
+}
+
+/* =============================================================================
+   LAYERS — tiles, rings, props, settlements, clouds, fog, path, labels
+============================================================================= */
+let W = null;   // current world (data + three objects)
+
+/** Hex prism: pointy-top (CylinderGeometry puts a vertex at +Z), base at y=0, height 1.
+ *  Vertex colors fake AO: top = 1, side gradient 0.45 → 0.85 (multiplied by instanceColor). */
+function hexPrismGeometry(radius) {
+  const g = new THREE.CylinderGeometry(radius, radius, 1, 6, 1).translate(0, 0.5, 0);
+  const n = g.attributes.normal, p = g.attributes.position, col = [];
+  for (let i = 0; i < p.count; i++) { const v = n.getY(i) > 0.5 ? 1 : n.getY(i) < -0.5 ? 0.3 : (p.getY(i) > 0.5 ? 0.85 : 0.42); col.push(v, v, v); }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+function hexRingGeometry(inner, outer) { return new THREE.RingGeometry(inner, outer, 6, 1, Math.PI / 2).rotateX(-Math.PI / 2); }
+
+function stdMat(o) {
+  const X = EXT(), m = new THREE.MeshStandardMaterial({ flatShading: true, roughness: THEME.land.roughness ?? 0.85, metalness: 0, ...o });
+  return m;
+}
+
+function buildWorld(seed) {
+  if (W) disposeWorld();
+  const data = genTiles(seed), T = THEME, X = EXT(), B = biomeColors(), rng = data.rng;
+  W = { ...data, seed, group: new THREE.Group(), updaters: [], props: [], labels: [], pathObj: null, start: null, goal: null, selected: null };
+  scene.add(W.group);
+  const m4 = new THREE.Matrix4(), q0 = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+  const up = new THREE.Vector3(0, 1, 0);
+
+  // --- board slab under the grid ---
+  const Rb = SQRT3 * CONFIG.radius * CONFIG.hexSize + 1.7;
+  const slabGeo = new THREE.CylinderGeometry(Rb, Rb + 0.6, 1.4, 6).rotateY(Math.PI / 6).translate(0, -0.7, 0);
+  const slab = new THREE.Mesh(slabGeo, stdMat({ color: X.slab, roughness: 0.9 })); slab.receiveShadow = true; W.group.add(slab);
+  const trimGeo = new THREE.CylinderGeometry(Rb + 0.2, Rb + 0.2, 0.12, 6, 1, true).rotateY(Math.PI / 6).translate(0, 0.02, 0);
+  const trim = new THREE.Mesh(trimGeo, new THREE.MeshBasicMaterial({ color: X.trim, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })); W.group.add(trim);
+  if (X.grid) {
+    const grid = new THREE.GridHelper(260, 130, T.accent[0], T.accent[3]); grid.position.y = -1.6;
+    grid.material.transparent = true; grid.material.opacity = 0.35; W.group.add(grid);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(slabGeo), new THREE.LineBasicMaterial({ color: T.border.glow }));
+    W.group.add(edges);
+  }
+
+  // --- tiles: two InstancedMeshes (land = matte, water = glossy & bobbing) ---
+  const prism = hexPrismGeometry(CONFIG.hexSize * (1 - CONFIG.gap));
+  const land = W.tiles.filter(t => !t.water), water = W.tiles.filter(t => t.water);
+  const landMesh = new THREE.InstancedMesh(prism, stdMat({ vertexColors: true, metalness: T.land.metalness ?? 0, roughness: T.land.roughness ?? 0.85 }), land.length);
+  const waterMesh = new THREE.InstancedMesh(prism, stdMat({ vertexColors: true, roughness: 0.35, metalness: 0, transparent: true, opacity: 0.94, emissive: new THREE.Color(B.water).multiplyScalar(0.18) }), water.length);
+  land.forEach((t, i) => { t.mesh = landMesh; t.iid = i; });
+  water.forEach((t, i) => { t.mesh = waterMesh; t.iid = i; });
+  for (const t of W.tiles) {
+    m4.compose(v.set(t.x, 0, t.z), q0, s.set(1, t.h, 1)); t.mesh.setMatrixAt(t.iid, m4);
+    t.base = new THREE.Color(B[t.biome]).multiplyScalar(0.92 + rng() * 0.12);
+  }
+  landMesh.castShadow = landMesh.receiveShadow = true; waterMesh.receiveShadow = true;
+  W.group.add(landMesh, waterMesh); W.landMesh = landMesh; W.waterMesh = waterMesh; W.land = land; W.water = water;
+  W.updaters.push(t => {
+    for (const w of water) { m4.compose(v.set(w.x, 0, w.z), q0, s.set(1, w.h + Math.sin(t * 1.4 + w.x * 0.45 + w.z * 0.3) * 0.05, 1)); waterMesh.setMatrixAt(w.iid, m4); }
+    waterMesh.instanceMatrix.needsUpdate = true;
+  });
+
+  // --- hex outline rings on every tile (territory colors / neon) ---
+  const ringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: X.ring.opacity, depthWrite: false });
+  const rings = new THREE.InstancedMesh(hexRingGeometry(0.86, 0.95), ringMat, W.tiles.length);
+  W.tiles.forEach((t, i) => { m4.compose(v.set(t.x, t.h + 0.012, t.z), q0, s.set(1, 1, 1)); rings.setMatrixAt(i, m4); });
+  rings.renderOrder = 2; W.group.add(rings); W.rings = rings;
+
+  // --- props (instanced): pine trees, trunks, peaks, snow caps, hills ---
+  const props = { tree: [], trunk: [], peak: [], cap: [], hill: [] };
+  const addProp = (kind, t, x, y, z, sc, rot = rng() * Math.PI * 2, color) => props[kind].push({ t, m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(up, rot), sc), color });
+  for (const t of land) {
+    if (t.settlement) continue;
+    const top = t.h;
+    if (t.biome === 'forest' || (t.biome === 'grass' && rng() < 0.12)) {
+      const n = t.biome === 'forest' ? 3 + Math.floor(rng() * 3) : 1;
+      for (let k = 0; k < n; k++) {
+        const a = rng() * Math.PI * 2, r = (n === 1 ? 0 : 0.25 + rng() * 0.35), x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r, sc = 0.75 + rng() * 0.5;
+        addProp('tree', t, x, top, z, new THREE.Vector3(sc, sc * (0.9 + rng() * 0.4), sc), undefined, c.copy(new THREE.Color(B.forest)).offsetHSL((rng() - 0.5) * 0.04, 0, (rng() - 0.3) * 0.12).clone());
+        addProp('trunk', t, x, top, z, new THREE.Vector3(sc, sc, sc));
+      }
+    } else if (t.biome === 'mountain' || t.biome === 'snow') {
+      const n = t.biome === 'snow' ? 1 : 1 + Math.floor(rng() * 2);
+      for (let k = 0; k < n; k++) {
+        const r = n === 1 ? 0 : 0.32, a = rng() * Math.PI * 2, x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
+        const sc = (t.biome === 'snow' ? 1.25 : 0.8) * (0.85 + rng() * 0.3), sv = new THREE.Vector3(sc, sc * (0.9 + rng() * 0.4), sc), rot = rng() * Math.PI;
+        addProp('peak', t, x, top, z, sv, rot); if (t.biome === 'snow' || rng() < 0.4) addProp('cap', t, x, top, z, sv, rot);
+      }
+    } else if (t.biome === 'hill') {
+      for (let k = 0; k < 2; k++) { const a = rng() * Math.PI * 2, r = 0.3 + rng() * 0.2, sc = 0.7 + rng() * 0.4;
+        addProp('hill', t, t.x + Math.cos(a) * r, top, t.z + Math.sin(a) * r, new THREE.Vector3(sc, sc * 0.8, sc)); }
+    }
+  }
+  const PEAK_H = 1.4, CAP_RATIO = 0.38;
+  const geos = {
+    tree: new THREE.ConeGeometry(0.22, 0.62, 6).translate(0, 0.42, 0),
+    trunk: new THREE.CylinderGeometry(0.035, 0.05, 0.16, 5).translate(0, 0.08, 0),
+    peak: new THREE.ConeGeometry(0.62, PEAK_H, 5).translate(0, PEAK_H / 2, 0),
+    cap: new THREE.ConeGeometry(0.62 * CAP_RATIO + 0.015, PEAK_H * CAP_RATIO + 0.01, 5).translate(0, PEAK_H * (1 - CAP_RATIO / 2), 0),
+    hill: new THREE.IcosahedronGeometry(0.32, 0).scale(1, 0.75, 1).translate(0, 0.08, 0),
+  };
+  const mats = {
+    tree: stdMat({ color: "#ffffff", ...(X.emissiveProps ? { emissive: new THREE.Color(X.ring.neon.forest), emissiveIntensity: 0.18 } : {}) }), trunk: stdMat({ color: X.trunk }), peak: stdMat({ color: B.mountain }),
+    cap: stdMat({ color: B.snow, ...(X.emissiveProps ? { emissive: new THREE.Color(X.ring.neon.snow), emissiveIntensity: 0.5 } : {}) }),
+    hill: stdMat({ color: new THREE.Color(B.hill).multiplyScalar(0.88) }),
+  };
+  W.propMeshes = {};
+  for (const k in props) {
+    const im = new THREE.InstancedMesh(geos[k], mats[k], Math.max(1, props[k].length)); im.count = props[k].length;
+    props[k].forEach((p, i) => { im.setMatrixAt(i, p.m); if (k === 'tree') im.setColorAt(i, p.color); });
+    im.castShadow = true; im.receiveShadow = true; W.group.add(im); W.propMeshes[k] = { im, list: props[k] };
+  }
+
+  // --- settlements: castles (capitals) and towns with waving flags ---
+  W.flags = [];
+  for (const st of W.settlements) {
+    const g = buildSettlement(st, X, rng); g.position.set(st.tile.x, st.tile.h, st.tile.z); g.rotation.y = rng() * Math.PI;
+    st.group = g; W.group.add(g);
+    const el = document.createElement('div'); el.className = 'city' + (st.type === 'capital' ? ' capital' : '');
+    el.style.setProperty('--c', factionColor(st.faction));
+    el.innerHTML = `<div><i>${st.type === 'capital' ? '♛' : FACTIONS[st.faction].short}</i>${st.name}<small>${st.type === 'capital' ? '王城' : '城镇'}</small></div>`;
+    document.getElementById('labels').appendChild(el);
+    W.labels.push({ el, st, pos: new THREE.Vector3(st.tile.x, st.tile.h + (st.type === 'capital' ? 1.6 : 1.1), st.tile.z) });
+  }
+  W.updaters.push(t => W.flags.forEach((f, i) => {
+    const p = f.geometry.attributes.position, b = f.userData.base;
+    for (let k = 0; k < p.count; k++) { const x = b[k * 3]; p.setZ(k, Math.sin(x * 14 - t * 7 + i) * 0.035 * (x / 0.34)); }
+    p.needsUpdate = true;
+  }));
+
+  // --- drifting clouds ---
+  if (X.clouds) {
+    const cg = new THREE.IcosahedronGeometry(1, 0), cm = stdMat({ color: '#ffffff', transparent: true, opacity: 0.92, roughness: 1 }), clouds = [];
+    for (let i = 0; i < 7; i++) {
+      const g = new THREE.Group(), n = 3 + Math.floor(rng() * 3);
+      for (let k = 0; k < n; k++) { const m = new THREE.Mesh(cg, cm), sc = 0.5 + rng() * 0.45; m.scale.set(sc * 1.4, sc * 0.8, sc); m.position.set((k - n / 2) * 1.0, rng() * 0.4, (rng() - 0.5) * 1.2); m.castShadow = true; g.add(m); }
+      g.position.set((rng() * 2 - 1) * 30, 7 + rng() * 3, (rng() * 2 - 1) * 24); g.userData.v = 0.6 + rng() * 0.6; clouds.push(g); W.group.add(g);
+    }
+    W.updaters.push((t, dt) => clouds.forEach(g => { g.position.x += g.userData.v * dt; if (g.position.x > 34) g.position.x = -34; }));
+  }
+
+  // --- fog of war puffs (instanced; active only on unexplored tiles) ---
+  const puffMat = stdMat({ color: X.fogPuff, transparent: true, opacity: 0.9, roughness: 1 });
+  const puffs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.62, 1).scale(1, 0.7, 1), puffMat, W.tiles.length * 2);
+  puffs.count = 0; puffs.castShadow = false; W.group.add(puffs); W.puffs = puffs; W.puffList = [];
+  W.updaters.push(t => {
+    if (!W.fog) return;
+    W.puffList.forEach((p, i) => { m4.compose(v.set(p.x, p.y + Math.sin(t * 0.8 + p.ph) * 0.12, p.z), q0, s.setScalar(p.s * (1 + Math.sin(t * 0.6 + p.ph) * 0.06))); puffs.setMatrixAt(i, m4); });
+    puffs.instanceMatrix.needsUpdate = true;
+  });
+
+  // --- hover / selection markers ---
+  const hoverMat = new THREE.MeshBasicMaterial({ color: T.highlight, transparent: true, opacity: 0.95, depthWrite: false });
+  W.hoverRing = new THREE.Mesh(hexRingGeometry(0.72, 1.0), hoverMat); W.hoverRing.visible = false; W.hoverRing.renderOrder = 5;
+  W.hoverPillar = makePillar(T.highlight, 0.95, 1.6); W.hoverPillar.visible = false;
+  W.selRing = new THREE.Mesh(hexRingGeometry(0.55, 0.98), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false })); W.selRing.visible = false; W.selRing.renderOrder = 5;
+  W.group.add(W.hoverRing, W.hoverPillar, W.selRing);
+  W.updaters.push(t => { W.selRing.scale.setScalar(1 + Math.sin(t * 4) * 0.04); W.hoverPillar.material.uniforms.uTime.value = t; });
+
+  W.fog = fogOn;
+  refreshFog();
+  // Stats + a demo route between the first two capitals
+  document.getElementById('stTiles').textContent = W.tiles.length.toLocaleString('zh-CN');
+  document.getElementById('stLand').textContent = Math.round(land.length / W.tiles.length * 100) + '%';
+  document.getElementById('stCities').textContent = W.settlements.length;
+  document.getElementById('stSeed').textContent = seed;
+  const caps = W.settlements.filter(s => s.type === 'capital');
+  if (caps.length >= 2) setRoute(caps[0].tile, caps[1].tile); else setRoute(null, null);
+}
+
+function buildSettlement(st, X, rng) {
+  const g = new THREE.Group(), fc = factionColor(st.faction), stone = stdMat({ color: X.stone }), roof = stdMat({ color: fc });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
+  let flagY;
+  if (st.type === 'capital') {
+    add(new THREE.BoxGeometry(1.0, 0.26, 1.0), stone, 0, 0.13, 0);
+    for (const [x, z] of [[-0.46, -0.46], [0.46, -0.46], [-0.46, 0.46], [0.46, 0.46]]) {
+      add(new THREE.CylinderGeometry(0.12, 0.14, 0.55, 6), stone, x, 0.275, z);
+      add(new THREE.ConeGeometry(0.17, 0.28, 6), roof, x, 0.69, z);
+    }
+    add(new THREE.BoxGeometry(0.42, 0.62, 0.42), stone, 0, 0.31 + 0.1, 0);
+    add(new THREE.ConeGeometry(0.36, 0.38, 4).rotateY(Math.PI / 4), roof, 0, 0.91, 0);
+    const win = new THREE.MeshStandardMaterial({ color: '#ffe3a1', emissive: '#ffc85a', emissiveIntensity: X.dark ? 2.2 : 0.4 });
+    add(new THREE.BoxGeometry(0.12, 0.12, 0.02), win, 0, 0.5, 0.215);
+    flagY = 1.1;
+  } else {
+    const n = 3 + Math.floor(rng() * 2);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + rng(), r = 0.32, x = Math.cos(a) * r, z = Math.sin(a) * r, h = 0.2 + rng() * 0.12;
+      add(new THREE.BoxGeometry(0.26, h, 0.26), stone, x, h / 2, z).rotation.y = a;
+      add(new THREE.ConeGeometry(0.24, 0.2, 4).rotateY(Math.PI / 4), roof, x, h + 0.1, z).rotation.y = a;
+    }
+    flagY = 0.55;
+  }
+  add(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 4), stdMat({ color: '#3b2f25' }), 0, flagY + 0.275 - 0.1, 0);
+  const fg = new THREE.PlaneGeometry(0.34, 0.2, 8, 1).translate(0.17, 0, 0);
+  const flag = new THREE.Mesh(fg, new THREE.MeshStandardMaterial({ color: fc, side: THREE.DoubleSide, emissive: fc, emissiveIntensity: EXT().dark ? 0.5 : 0.15 }));
+  flag.position.set(0, flagY + 0.3, 0); flag.castShadow = true; flag.userData.base = Float32Array.from(fg.attributes.position.array);
+  g.add(flag); W.flags.push(flag);
+  return g;
+}
+
+/** Vertical additive glow column (shader fades upward). */
+function makePillar(color, radius, height) {
+  const geo = new THREE.CylinderGeometry(radius, radius, height, 6, 1, true).translate(0, height / 2, 0);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) }, uTime: { value: 0 }, uH: { value: height } },
+    vertexShader: `varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uTime, uH; varying float vY;
+      void main(){ float k = 1.0 - vY / uH; float band = 0.5 + 0.5 * sin(vY * 10.0 - uTime * 5.0);
+        gl_FragColor = vec4(uColor, k * k * (0.35 + 0.25 * band)); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  });
+  const m = new THREE.Mesh(geo, mat); m.renderOrder = 6; return m;
+}
+
+/** Recolor tiles/rings/props/labels for fog-of-war state. */
+function refreshFog() {
+  const X = EXT(), fogTint = new THREE.Color(X.fogTint), c = new THREE.Color();
+  const seeds = W.settlements.filter(s => s.faction === 0).map(s => s.tile);
+  const routeTiles = W.route ? W.route.path : [];
+  for (const t of W.tiles) t.visible = !W.fog || seeds.some(s => hexDist(s, t) <= CONFIG.sightRange) || routeTiles.some(p => hexDist(p, t) <= 1);
+  for (const t of W.tiles) { c.copy(t.base); if (!t.visible) c.lerp(fogTint, 0.72); t.mesh.setColorAt(t.iid, c); }
+  W.landMesh.instanceColor.needsUpdate = true; W.waterMesh.instanceColor.needsUpdate = true;
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (const k in W.propMeshes) { const { im, list } = W.propMeshes[k]; list.forEach((p, i) => im.setMatrixAt(i, p.t.visible ? p.m : zero)); im.instanceMatrix.needsUpdate = true; }
+  for (const st of W.settlements) st.group.visible = st.tile.visible;
+  for (const l of W.labels) l.hidden = !l.st.tile.visible;
+  // cloud puffs over hidden tiles
+  W.puffList = []; const rng = mulberry32(W.seed + 99);
+  if (W.fog) for (const t of W.tiles) if (!t.visible) for (let k = 0; k < 2; k++)
+    W.puffList.push({ x: t.x + (rng() - 0.5) * 0.9, z: t.z + (rng() - 0.5) * 0.9, y: Math.max(t.h, 0.6) + 0.45 + rng() * 0.35, s: 0.55 + rng() * 0.4, ph: rng() * 6.28 });
+  W.puffs.count = W.puffList.length;
+  refreshRings();
+}
+function refreshRings() {
+  const X = EXT(), c = new THREE.Color(), base = new THREE.Color(X.ring.color || '#000'), fogTint = new THREE.Color(X.fogTint);
+  W.tiles.forEach((t, i) => {
+    if (X.ring.neon) c.set(X.ring.neon[t.biome]);
+    else if (territoryOn && t.owner != null) c.set(factionColor(t.owner));
+    else c.copy(base);
+    if (X.ring.neon && territoryOn && t.owner != null) c.lerp(new THREE.Color(factionColor(t.owner)), 0.5);
+    if (!t.visible) c.lerp(fogTint, 0.8);
+    W.rings.setColorAt(i, c);
+  });
+  W.rings.instanceColor.needsUpdate = true;
+}
+
+/** Route rendering: glowing animated tube + endpoint pillars + a traveller orb. */
+function drawPath() {
+  if (W.pathObj) { W.pathObj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); W.group.remove(W.pathObj); W.pathObj = null; }
+  const X = EXT(), T = THEME, g = new THREE.Group();
+  const mk = (tile, color) => {
+    if (!tile) return;
+    const p = makePillar(color, 0.7, 2.4); p.position.set(tile.x, tile.h, tile.z); g.add(p);
+    const r = new THREE.Mesh(hexRingGeometry(0.6, 0.92), new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false })); r.position.set(tile.x, tile.h + 0.03, tile.z); r.renderOrder = 5; g.add(r);
+  };
+  mk(W.start, T.accent[2 % T.accent.length]); mk(W.goal, T.accent[1]);
+  if (W.route && W.route.path.length > 1) {
+    const pts = W.route.path.map(t => new THREE.Vector3(t.x, t.h + 0.32, t.z));
+    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal"), len = curve.getLength(), samples = curve.getSpacedPoints(Math.max(2, Math.round(len * 8)));
+    const tubeMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uLen: { value: len }, uColor: { value: new THREE.Color(X.path) } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uTime, uLen; uniform vec3 uColor; varying vec2 vUv;
+        void main(){ float d = fract(vUv.x * uLen * 0.9 - uTime * 1.6);
+          float dash = smoothstep(0.0, 0.12, d) * smoothstep(0.62, 0.42, d);
+          gl_FragColor = vec4(mix(uColor, vec3(1.0), dash * 0.65), 0.6 + 0.4 * dash); }`,
+      transparent: true, depthWrite: false,
+    });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length * 10, 0.075, 8), tubeMat); tube.renderOrder = 7;
+    const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length * 10, 0.2, 8),
+      new THREE.MeshBasicMaterial({ color: X.path, transparent: true, opacity: X.dark ? 0.28 : 0.22, depthWrite: false, blending: X.dark ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), new THREE.MeshBasicMaterial({ color: X.path, transparent: true, opacity: 0.35, depthWrite: false }));
+    g.add(glow, tube, orb, halo);
+    g.userData.update = t => {
+      tubeMat.uniforms.uTime.value = t;
+      const u = len > 0 ? ((((t * 2.4) % len) + len) % len) / len : 0;
+      const idx = Math.max(0, Math.min(samples.length - 1, Math.floor(u * (samples.length - 1))));
+      const p = samples[idx];
+      if (p) { orb.position.copy(p); halo.position.copy(p); }
+      halo.scale.setScalar(1 + Math.sin(t * 6) * 0.15);
+    };
+  }
+  g.traverse(o => { if (o.material?.uniforms?.uTime && !g.userData.update) g.userData.update = t => { o.material.uniforms.uTime.value = t; }; });
+  const pillars = []; g.traverse(o => { if (o.material?.uniforms?.uH) pillars.push(o); });
+  const prev = g.userData.update; g.userData.update = t => { prev && prev(t); pillars.forEach(p => p.material.uniforms.uTime.value = t); };
+  W.pathObj = g; W.group.add(g);
+}
+
+function setRoute(start, goal) {
+  W.start = start; W.goal = goal;
+  W.route = start && goal ? astar(W, start, goal) : null;
+  drawPath(); if (W.fog) refreshFog();
+  const body = document.getElementById('routeBody'), T = THEME;
+  const fmt = t => t ? `${t.settlement ? t.settlement.name + ' ' : ''}<span style="color:var(--muted)">(${t.q}, ${t.r})</span>` : '<span style="color:var(--muted)">未设置</span>';
+  body.innerHTML = `
+    <div class="line"><span class="dot" style="background:${T.accent[2 % T.accent.length]};color:${T.accent[2 % T.accent.length]}"></span>起点：${fmt(start)}</div>
+    <div class="line"><span class="dot" style="background:${T.accent[1]};color:${T.accent[1]}"></span>终点：${fmt(goal)}</div>
+    ${start && goal ? (W.route
+      ? `<div class="nums"><div><b>${W.route.path.length - 1}</b><span>步数 (格)</span></div><div><b>${W.route.cost}</b><span>移动消耗</span></div><div><b>${Math.ceil(W.route.cost / 6)}</b><span>预计回合</span></div></div>`
+      : `<div class="tip" style="color:${T.accent[1]}">⚠ 无法到达（被海洋阻隔）</div>`) : ''}
+    <div class="tip">${pathMode ? '寻路模式：依次点击两个陆地格子' : '开启「寻路模式」或在地块详情中设置起终点'}</div>`;
+}
+
+function disposeWorld() {
+  scene.remove(W.group);
+  const g = new Set(), m = new Set();
+  W.group.traverse(o => { if (o.geometry) g.add(o.geometry); if (o.material) [].concat(o.material).forEach(x => m.add(x)); if (o.isInstancedMesh) o.dispose(); });
+  g.forEach(x => x.dispose()); m.forEach(x => x.dispose());
+  document.getElementById('labels').innerHTML = '';
+  W = null;
+}
+
+/* =============================================================================
+   INTERACTION — hover tooltip, selection & info panel, path mode, toggles
+============================================================================= */
+let fogOn = CONFIG.fog, territoryOn = true, pathMode = false, hovered = null, camTween = null;
+const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2(), tooltip = document.getElementById('tooltip');
+let mouse = null, downAt = null;
+
+function tileAt(x, y) {
+  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1); raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects([W.landMesh, W.waterMesh], false)[0];
+  if (!hit) return null;
+  return (hit.object === W.landMesh ? W.land : W.water)[hit.instanceId];
+}
+const placeMarker = (obj, t, dy = 0.02) => { obj.position.set(t.x, t.h + dy, t.z); obj.visible = true; };
+
+function updateHover() {
+  if (!mouse || !W) return;
+  const t = tileAt(mouse.x, mouse.y); mouse.dirty = false;
+  hovered = t;
+  if (!t) { W.hoverRing.visible = W.hoverPillar.visible = false; tooltip.style.opacity = 0; renderer.domElement.style.cursor = ''; return; }
+  placeMarker(W.hoverRing, t, 0.03); placeMarker(W.hoverPillar, t, 0);
+  renderer.domElement.style.cursor = 'pointer';
+  const name = t.visible ? BIOMES[t.biome].name : '未探索';
+  tooltip.innerHTML = `<span class="c">(${t.q}, ${t.r})</span> · ${name}${t.visible && t.settlement ? ' · ' + t.settlement.name : ''}`;
+  tooltip.style.left = mouse.x + 14 + 'px'; tooltip.style.top = mouse.y + 14 + 'px'; tooltip.style.opacity = 1;
+}
+renderer.domElement.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY, dirty: true }; });
+renderer.domElement.addEventListener('pointerleave', () => { mouse = null; tooltip.style.opacity = 0; if (W) W.hoverRing.visible = W.hoverPillar.visible = false; });
+renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!downAt || e.button !== 0 || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  const t = tileAt(e.clientX, e.clientY); if (!t) return selectTile(null);
+  if (pathMode && !t.water) { if (!W.start || W.goal) setRoute(t, null); else setRoute(W.start, t); }
+  selectTile(t);
+});
+
+function selectTile(t) {
+  W.selected = t; const info = document.getElementById('info');
+  if (!t) { W.selRing.visible = false; info.classList.remove('show'); return; }
+  placeMarker(W.selRing, t, 0.04);
+  const b = BIOMES[t.biome], B = biomeColors(), known = t.visible;
+  const owner = t.owner != null ? `<span style="color:${factionColor(t.owner)}">■</span> ${FACTIONS[t.owner].name}` : '无主之地';
+  const elev = t.water ? `-${Math.round((0.5 - t.h) * 400)} 米` : `${Math.round((t.h - 0.4) * 900).toLocaleString('zh-CN')} 米`;
+  document.getElementById('infoBody').innerHTML = `
+    <div class="hd"><span class="hex" style="background:${known ? B[t.biome] : EXT().fogTint}"></span>
+      <div><b>${known ? (t.settlement ? t.settlement.name : b.name) : '未探索区域'}</b><span>坐标 (q ${t.q}, r ${t.r}) · s ${-t.q - t.r}</span></div></div>
+    <div style="margin-top:8px">
+      <div class="kv"><span>地形</span><b>${known ? b.name : '?'}</b></div>
+      <div class="kv"><span>${t.water ? '水深' : '海拔'}</span><b>${known ? elev : '?'}</b></div>
+      <div class="kv"><span>移动消耗</span><b>${isFinite(b.cost) ? b.cost : '不可通行'}</b></div>
+      <div class="kv"><span>所属势力</span><b>${known ? owner : '?'}</b></div>
+      ${t.settlement ? `<div class="kv"><span>聚落</span><b>${t.settlement.type === 'capital' ? '王城' : '城镇'}</b></div>` : ''}
+    </div>
+    <div class="res">${['粮食', '木材', '石料', '金矿'].map((n, i) => `<div><b>${known ? t.res[i] : '?'}</b><span>${n}</span></div>`).join('')}</div>
+    <div style="font-size:10px;color:var(--muted)">资源产量为示例数据</div>
+    ${t.water ? '' : `<div class="btns"><button data-a="start">设为起点</button><button data-a="goal">设为终点</button><button data-a="focus">聚焦</button></div>`}`;
+  info.classList.add('show');
+  info.querySelectorAll('.btns button').forEach(btn => btn.onclick = () => {
+    const a = btn.dataset.a;
+    if (a === 'start') setRoute(t, W.goal); else if (a === 'goal') setRoute(W.start, t); else focusTile(t);
+  });
+}
+document.getElementById('infoClose').onclick = () => selectTile(null);
+
+function focusTile(t) {
+  const target = new THREE.Vector3(t.x, t.h, t.z), offset = camera.position.clone().sub(controls.target).setLength(18);
+  camTween = { t: 0, dur: 1.1, p0: camera.position.clone(), t0: controls.target.clone(), p1: target.clone().add(offset), t1: target };
+}
+function flyHome(dur = 1.2) { camTween = { t: 0, dur, p0: camera.position.clone(), t0: controls.target.clone(), p1: HOME.pos.clone(), t1: HOME.target.clone() }; }
+
+const btn = id => document.getElementById(id);
+btn('btnFog').classList.toggle('on', fogOn);
+btn('btnFog').onclick = () => { fogOn = !fogOn; W.fog = fogOn; btn('btnFog').classList.toggle('on', fogOn); refreshFog(); if (W.selected) selectTile(W.selected); };
+btn('btnTerritory').onclick = () => { territoryOn = !territoryOn; btn('btnTerritory').classList.toggle('on', territoryOn); refreshRings(); };
+btn('btnPath').onclick = () => { pathMode = !pathMode; btn('btnPath').classList.toggle('on', pathMode); if (pathMode) setRoute(null, null); else setRoute(W.start, W.goal); };
+btn('btnClearPath').onclick = () => setRoute(null, null);
+btn('btnRegen').onclick = () => { buildWorld(Math.floor(Math.random() * 1e6)); selectTile(null); };
+btn('btnReset').onclick = () => flyHome();
+
+function setTheme(k) {
+  if (!THEMES[k]) return;
+  THEME_KEY = k; THEME = THEMES[k];
+  const seed = W.seed, sel = W.selected && { q: W.selected.q, r: W.selected.r }, route = [W.start, W.goal].map(t => t && { q: t.q, r: t.r });
+  applySceneTheme(); buildWorld(seed);
+  const get = o => o && W.map.get(key(o.q, o.r));
+  if (route[0] || route[1]) setRoute(get(route[0]), get(route[1]));
+  selectTile(get(sel) || null);
+}
+for (const [k, t] of Object.entries(THEMES)) {
+  const b = document.createElement('button'); b.dataset.key = k;
+  const bc = THEME_EXT[k].biomes || t.biomes;
+  b.innerHTML = `<span class="sw" style="background:linear-gradient(135deg, ${bc.grass} 0 40%, ${bc.water} 40% 70%, ${t.accent[0]} 70%)"></span>${t.label}`;
+  b.onclick = () => setTheme(k); btn('themes').appendChild(b);
+}
+
+/* =============================================================================
+   ANIMATE
+============================================================================= */
+let raf = null, last = performance.now(), elapsed = 0;
+const tmp = new THREE.Vector3(), ease = k => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+function updateLabels() {
+  for (const l of W.labels) {
+    tmp.copy(l.pos).project(camera);
+    const vis = !l.hidden && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05;
+    l.el.style.display = vis ? '' : 'none';
+    if (vis) l.el.style.transform = `translate(${((tmp.x + 1) / 2 * innerWidth).toFixed(1)}px, ${((1 - tmp.y) / 2 * innerHeight).toFixed(1)}px)`;
+  }
+}
+function loop(now = performance.now()) {
+  if (document.hidden) { raf = null; return; }
+  raf = requestAnimationFrame(loop);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; elapsed += dt;
+  if (camTween) {
+    camTween.t += dt; const k = ease(Math.min(1, camTween.t / camTween.dur));
+    camera.position.lerpVectors(camTween.p0, camTween.p1, k); controls.target.lerpVectors(camTween.t0, camTween.t1, k);
+    if (camTween.t >= camTween.dur) camTween = null;
+  }
+  controls.update();
+  W.updaters.forEach(f => f(elapsed, dt));
+  W.pathObj?.userData.update?.(elapsed);
+  if (mouse?.dirty) updateHover();
+  updateLabels();
+  useBloom ? composer.render() : renderer.render(scene, camera);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !raf) { last = performance.now(); loop(); } });
+
+/* ---------- boot ---------- */
+try {
+  applySceneTheme();
+  buildWorld(CONFIG.seed);
+  flyHome(2.2);                       // cinematic intro
+  loop();
+  window.__MAP_READY = true;
+  requestAnimationFrame(() => document.getElementById('loading').classList.add('hidden'));
+} catch (err) {
+  console.error(err);
+  window.__mapFail('地图初始化失败：' + (err && err.message ? err.message : err));
+}
+</script>
+</body>
+</html>

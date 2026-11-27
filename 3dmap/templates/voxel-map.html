@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ voxel-map.html — 体素世界 / Voxel Map (Three.js, single file, no build, no keys)
+================================================================================
+ PURPOSE
+   Minecraft-style blocky world: seeded Perlin heightmap (96×96 columns), biome
+   blocks (grass/dirt/stone/sand/snow/wood/leaf + village blocks), voxel trees,
+   a small village with glowing lanterns, translucent animated water, voxel
+   clouds, a day-night cycle, hover highlight (block type + coordinates) and a
+   "真实地图体素化" mode that rasterises China provinces (DataV) into voxels.
+
+ HOW TO CUSTOMIZE
+   • CONFIG  — grid size, sea level, max height, seed, tree density, start time.
+   • THEME   — THEMES holds voxel / low-poly / cyberpunk / hologram (copied from
+               themes/themes.json). Template-local extension per theme:
+                 biomes{}     block colors (voxel theme already has them)
+                 voxelStyle{} noise (pixel texture), edge (<0 darken / outline),
+                              edgeGlow (neon edge emission), holo (additive look)
+               Add a theme = copy a themes.json object + those two fields.
+   • DATA    — Procedural: generateProcedural(seed). Real map: generateReal(geojson)
+               rasterises any FeatureCollection; change CONFIG.REAL_URL to a
+               province (e.g. 440000_full.json) and ALT_HINT for elevation bias.
+               Heights in real mode are seeded demo values (示例数据).
+   • CAMERA  — CONFIG.CAMERA (position/target), OrbitControls limits in SCENE.
+
+ KEY FUNCTIONS
+   generateProcedural(seed) / generateReal(geo) → fills `world` voxel grid
+   buildMeshes()      → one InstancedMesh per visible block type (+water, base)
+   makeBlockMaterial()→ Lambert + onBeforeCompile: per-face shade, pixel noise,
+                        grass side strip, edge outline/glow, lantern emission
+   applyTheme(key)    → live restyle (uniforms, sky, lights, bloom) — no rebuild
+   setTimeOfDay(h)    → sun/moon direction, sky colors, light color, lantern glow
+   pickVoxel(ray)     → fast DDA voxel raycast for hover highlight
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>体素世界 · Voxel Map</title>
+<style>
+  :root { --stat:#ffeb3b; --fg:#fff; --panel:rgba(20,28,40,.42); --line:rgba(255,255,255,.18); --hl:#ffeb3b; --font:'PingFang SC','Microsoft YaHei',sans-serif; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; font-family:var(--font); color:var(--fg); }
+  #app { position:fixed; inset:0; }
+  .panel { position:absolute; background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    backdrop-filter:blur(14px) saturate(140%); -webkit-backdrop-filter:blur(14px) saturate(140%);
+    box-shadow:0 10px 40px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.12); }
+  #title { left:20px; top:20px; padding:16px 20px 14px; min-width:270px; }
+  #title h1 { margin:0; font-size:22px; letter-spacing:2px; font-weight:800; display:flex; align-items:center; gap:10px; }
+  #title h1 .cube { width:22px; height:22px; background:linear-gradient(135deg,var(--hl),#ff9800); border-radius:3px;
+    box-shadow:inset -4px -4px 0 rgba(0,0,0,.25), inset 3px 3px 0 rgba(255,255,255,.35); }
+  #title .sub { margin-top:6px; font-size:12px; opacity:.8; letter-spacing:1px; }
+  #title .stats { margin-top:10px; display:flex; gap:14px; font-size:12px; }
+  #title .stats b { display:block; font-size:16px; color:var(--stat); font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:6px; font-size:11px; background:rgba(255,255,255,.16); margin-left:6px; }
+  #themes { right:20px; top:20px; padding:10px; display:flex; flex-direction:column; gap:6px; }
+  #themes .lbl, #legend .lbl { font-size:11px; opacity:.7; letter-spacing:2px; margin:0 4px 2px; }
+  button { white-space:nowrap; }
+  .tbtn { display:flex; align-items:center; gap:8px; padding:7px 12px; border-radius:9px; border:1px solid transparent; background:rgba(255,255,255,.06);
+    color:inherit; font:inherit; font-size:13px; cursor:pointer; transition:.2s; text-align:left; }
+  .tbtn:hover { background:rgba(255,255,255,.16); }
+  .tbtn.on { border-color:var(--hl); background:rgba(255,255,255,.2); }
+  .tbtn i { width:28px; height:14px; border-radius:4px; flex:none; }
+  #legend { left:20px; bottom:20px; padding:12px 14px; display:grid; grid-template-columns:repeat(2, auto); gap:6px 16px; font-size:12px; }
+  #legend .lbl { grid-column:1/-1; }
+  #legend .it { display:flex; align-items:center; gap:7px; white-space:nowrap; }
+  #legend .sw { width:14px; height:14px; border-radius:3px; box-shadow:inset -3px -3px 0 rgba(0,0,0,.28), inset 2px 2px 0 rgba(255,255,255,.3); }
+  #controls { left:50%; bottom:20px; transform:translateX(-50%); padding:12px 18px; display:flex; align-items:center; gap:16px; font-size:13px; }
+  #controls .seg { display:flex; background:rgba(0,0,0,.18); border-radius:9px; padding:3px; }
+  #controls .seg button, .ibtn { border:0; background:transparent; color:inherit; font:inherit; font-size:13px; padding:6px 12px; border-radius:7px; cursor:pointer; }
+  #controls .seg button.on { background:var(--hl); color:#111; font-weight:700; }
+  .ibtn { background:rgba(255,255,255,.12); }
+  .ibtn:hover { background:rgba(255,255,255,.24); }
+  #clock { font-variant-numeric:tabular-nums; font-weight:700; width:48px; color:var(--stat); }
+  input[type=range] { accent-color:var(--hl); width:200px; }
+  #tip { position:fixed; pointer-events:none; padding:9px 12px; font-size:12px; line-height:1.6; display:none; z-index:10; min-width:150px; }
+  #tip b { color:var(--hl); font-size:14px; }
+  #loading { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px;
+    background:radial-gradient(circle at 50% 40%, #2b5a7a, #0b1622); z-index:20; transition:opacity .5s; font-size:14px; letter-spacing:2px; }
+  #loading .spin { width:46px; height:46px; display:grid; grid-template-columns:1fr 1fr; gap:4px; animation:rot 1.4s infinite cubic-bezier(.6,0,.4,1); }
+  #loading .spin i { background:#5cb23a; border-radius:3px; } #loading .spin i:nth-child(2){background:#8b5a2b} #loading .spin i:nth-child(3){background:#3b7dd8} #loading .spin i:nth-child(4){background:#e3d17c}
+  @keyframes rot { to { transform:rotate(360deg); } }
+  #toast { position:fixed; top:20px; left:50%; transform:translateX(-50%); padding:10px 18px; display:none; z-index:30; font-size:13px; border-color:rgba(255,120,120,.6); }
+  #hint { right:20px; bottom:20px; padding:8px 12px; font-size:11px; opacity:.85; line-height:1.7; }
+  @media (max-width: 900px) { #legend, #hint { display:none; } #controls { flex-wrap:wrap; width:92%; justify-content:center; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm"
+} }
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="title" class="panel">
+  <h1><span class="cube"></span><span id="titleText">体素世界</span></h1>
+  <div class="sub"><span id="subText">程序化地形 · 村庄 · 昼夜循环</span><span class="tag">示例数据</span></div>
+  <div class="stats">
+    <div><b id="stBlocks">0</b>可见方块</div>
+    <div><b id="stGrid">96×96</b>网格</div>
+    <div><b id="stSeed">—</b>种子</div>
+  </div>
+</div>
+
+<div id="themes" class="panel"><div class="lbl">主题 THEME</div></div>
+<div id="legend" class="panel"></div>
+
+<div id="controls" class="panel">
+  <div class="seg" id="modeSeg">
+    <button data-mode="proc" class="on">程序化世界</button>
+    <button data-mode="real">真实地图体素化</button>
+  </div>
+  <button class="ibtn" id="seedBtn" title="重新生成">🎲 新种子</button>
+  <span>🌗</span>
+  <input type="range" id="time" min="0" max="24" step="0.05" value="10.5" />
+  <span id="clock">10:30</span>
+  <button class="ibtn" id="playBtn" title="自动昼夜">▶ 昼夜</button>
+</div>
+
+<div id="hint" class="panel">左键拖动旋转 · 右键平移 · 滚轮缩放<br/>悬停方块查看类型与坐标</div>
+<div id="tip" class="panel"></div>
+<div id="toast" class="panel"></div>
+<div id="loading"><div class="spin"><i></i><i></i><i></i><i></i></div><div id="loadingText">正在生成体素世界…</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { geoMercator } from 'd3-geo';
+
+/* =============================================================================
+ * CONFIG
+ * ===========================================================================*/
+const CONFIG = {
+  SIZE: 96,               // procedural grid (columns per side)
+  REAL_SIZE: 120,         // grid used for 真实地图体素化
+  H: 48,                  // max voxel height
+  SEA: 7,                 // sea level (top index of beach blocks)
+  SEED: 20261127,
+  TREE_DENSITY: 0.03,
+  START_TIME: 10.5,       // 0-24
+  DAY_SECONDS: 60,        // seconds per full day when ▶ playing
+  REAL_URL: 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json',
+  CAMERA: { pos: [60, 50, 68], target: [0, 6, 0], fov: 38 },
+  THEME: 'voxel',
+};
+
+/* =============================================================================
+ * THEME  (copied from themes/themes.json; + template-local `biomes` / `voxelStyle`)
+ * ===========================================================================*/
+const THEMES = {
+  'voxel': {
+    label: '体素像素', family: ['stylized'], background: '#87ceeb', backgroundGradient: ['#a8dcf5', '#6bb8e0'],
+    fog: { color: '#87ceeb', near: 60, far: 240 },
+    biomes: { water: '#3b7dd8', sand: '#e3d17c', grass: '#5cb23a', dirt: '#8b5a2b', stone: '#8a8a8a', snow: '#ffffff', wood: '#6b4423', leaf: '#2e8b2e' },
+    land: { top: '#5cb23a', side: '#8b5a2b', flatShading: true }, border: { color: '#000000', glow: null, width: 0 },
+    highlight: '#ffeb3b', accent: ['#ffeb3b', '#ff5252', '#40c4ff', '#69f0ae'],
+    ramp: ['#3b7dd8', '#e3d17c', '#5cb23a', '#8a8a8a', '#ffffff'],
+    lights: { ambient: ['#ffffff', 0.6], directional: ['#fffbe6', 1.1] }, postfx: { ssao: true }, effects: ['clouds'],
+    font: { family: "'Press Start 2P','PingFang SC',monospace", color: '#ffffff' },
+    voxelStyle: { noise: 0.09, edge: -0.22, edgeW: 0.12, edgeGlow: 0, holo: false, clouds: 0.85, panel: 'rgba(20,40,60,.38)' },
+  },
+  'low-poly': {
+    label: '低多边形卡通', family: ['stylized'], background: '#bfe6ff', backgroundGradient: ['#d9f1ff', '#9fd3f5'],
+    fog: { color: '#bfe6ff', near: 60, far: 220 },
+    land: { top: '#8bd16a', side: '#c9a46a', flatShading: true, roughness: 1 }, water: '#4fb3e8',
+    border: { color: '#ffffff', glow: null, width: 1 }, highlight: '#ffcf33', accent: ['#ff7a59', '#ffcf33', '#5ec2ff', '#8bd16a'],
+    ramp: ['#e8f5c8', '#bfe39a', '#8bd16a', '#56a845', '#2f7a35'],
+    lights: { ambient: ['#ffffff', 0.6], directional: ['#fff4d6', 1.3], hemisphere: ['#bfe6ff', '#8a6d3b', 0.5] },
+    postfx: { softShadows: true }, effects: ['clouds', 'water'], font: { family: "'Baloo 2','PingFang SC',sans-serif", color: '#2b3a55' },
+    biomes: { water: '#4fb3e8', sand: '#f2dc9b', grass: '#8bd16a', dirt: '#c9a46a', stone: '#a7b0ba', snow: '#ffffff', wood: '#9a6a44', leaf: '#56a845',
+      plank: '#e0b47c', roof: '#ff7a59', path: '#e8d3a8', lantern: '#ffcf33', crop: '#ffd166' },
+    voxelStyle: { noise: 0.0, edge: 0.10, edgeW: 0.08, edgeGlow: 0, holo: false, clouds: 1.0, panel: 'rgba(255,255,255,.35)', dark: true },
+  },
+  'cyberpunk': {
+    label: '赛博朋克霓虹', family: ['dataviz', 'geo', 'stylized'], background: '#0b0014', backgroundGradient: ['#1a0033', '#05000a'],
+    fog: { color: '#12001f', near: 60, far: 350 },
+    land: { top: '#1d0b3a', side: '#0e0420', opacity: 0.95, metalness: 0.6, roughness: 0.3 },
+    border: { color: '#ff2bd6', glow: '#ff00c8', width: 2 }, highlight: '#fff200', accent: ['#ff2bd6', '#00f0ff', '#fff200', '#7c3aff'],
+    ramp: ['#2a0a4a', '#6a00a8', '#c400ff', '#ff2bd6', '#ffb3f0'],
+    lights: { ambient: ['#7c3aff', 0.5], directional: ['#ff7ae0', 1.0] },
+    postfx: { bloom: { strength: 1.6, radius: 0.5, threshold: 0.1 }, chromaticAberration: 0.002 },
+    effects: ['gridFloor', 'borderFlow', 'glitch'], font: { family: "'Orbitron','PingFang SC',sans-serif", color: '#ffd6f6' },
+    biomes: { water: '#00c8ff', sand: '#5a2a9a', grass: '#3d1a80', dirt: '#1f0a40', stone: '#2e1660', snow: '#ff8af0', wood: '#4a1a7a', leaf: '#7c3aff',
+      plank: '#2b0f52', roof: '#ff2bd6', path: '#0b5f7a', lantern: '#fff200', crop: '#a400e0' },
+    voxelStyle: { noise: 0.05, edge: 0.0, edgeW: 0.06, edgeGlow: 1.3, edgeColor: '#ff2bd6', holo: false, clouds: 0.0, panel: 'rgba(40,0,60,.45)', bloomScale: 0.5, bloomMinThreshold: 0.25, lightBoost: 1.8 },
+  },
+  'hologram': {
+    label: '全息线框', family: ['dataviz', 'globe', 'stylized'], background: '#000a0a', backgroundGradient: ['#00201f', '#000303'],
+    fog: { color: '#000a0a', near: 80, far: 300 },
+    land: { top: '#00ffd0', side: '#00ffd0', opacity: 0.12, wireframe: true, fresnel: true },
+    border: { color: '#5cffe4', glow: '#00ffd0', width: 1 }, highlight: '#ffffff', accent: ['#00ffd0', '#7dfcff', '#ffffff', '#ff6b6b'],
+    ramp: ['#003d36', '#007a6b', '#00b8a1', '#00ffd0', '#c9fff5'],
+    lights: { ambient: ['#00ffd0', 0.4], directional: ['#ffffff', 0.5] },
+    postfx: { bloom: { strength: 1.4, radius: 0.6, threshold: 0.0 }, scanlines: true },
+    effects: ['scanline', 'flicker', 'particles'], font: { family: "'Share Tech Mono',monospace", color: '#9ffff0' },
+    biomes: { water: '#007a6b', sand: '#00b8a1', grass: '#00ffd0', dirt: '#007a6b', stone: '#00b8a1', snow: '#c9fff5', wood: '#00b8a1', leaf: '#7dfcff',
+      plank: '#00b8a1', roof: '#7dfcff', path: '#c9fff5', lantern: '#ffffff', crop: '#ff6b6b' },
+    voxelStyle: { noise: 0.0, edge: 0.0, edgeW: 0.06, edgeGlow: 1.2, edgeColor: '#5cffe4', holo: true, opacity: 0.07, clouds: 0.0, panel: 'rgba(0,40,36,.4)', bloomScale: 0.4, bloomMinThreshold: 0.2 },
+  },
+};
+const BLOCK_DEFAULTS = { plank: '#b8864b', roof: '#a8432f', path: '#a8946e', lantern: '#ffd36b', crop: '#d9b54a' };
+
+/* =============================================================================
+ * DATA — block registry, RNG, noise, world generators
+ * ===========================================================================*/
+const AIR = 0;
+const BLOCKS = [ // id = index; top/side keys into theme.biomes
+  null,
+  { key: 'grass',   name: '草方块', top: 'grass', side: 'dirt', strip: true },
+  { key: 'dirt',    name: '泥土',   top: 'dirt',  side: 'dirt' },
+  { key: 'stone',   name: '石头',   top: 'stone', side: 'stone' },
+  { key: 'sand',    name: '沙子',   top: 'sand',  side: 'sand' },
+  { key: 'snow',    name: '雪',     top: 'snow',  side: 'stone', strip: true },
+  { key: 'wood',    name: '原木',   top: 'plank', side: 'wood' },
+  { key: 'leaf',    name: '树叶',   top: 'leaf',  side: 'leaf' },
+  { key: 'plank',   name: '木板',   top: 'plank', side: 'plank' },
+  { key: 'roof',    name: '屋顶瓦', top: 'roof',  side: 'roof' },
+  { key: 'path',    name: '小路',   top: 'path',  side: 'dirt', strip: true },
+  { key: 'lantern', name: '灯笼',   top: 'lantern', side: 'lantern', glow: true },
+  { key: 'crop',    name: '麦田',   top: 'crop',  side: 'dirt', strip: true },
+];
+const B = Object.fromEntries(BLOCKS.map((b, i) => b && [b.key, i]).filter(Boolean));
+
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function makePerlin(rand) { // classic 2D gradient noise, returns [-1,1]
+  const p = new Uint8Array(512), perm = [...Array(256).keys()];
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
+  for (let i = 0; i < 512; i++) p[i] = perm[i & 255];
+  const g = (h, x, y) => ((h & 1) ? -x : x) + ((h & 2) ? -y : y) * ((h & 4) ? 0.5 : 1);
+  const f = t => t * t * t * (t * (t * 6 - 15) + 10);
+  return (x, y) => {
+    const X = Math.floor(x) & 255, Y = Math.floor(y) & 255; x -= Math.floor(x); y -= Math.floor(y);
+    const u = f(x), v = f(y), a = p[X] + Y, b = p[X + 1] + Y;
+    const l1 = g(p[a], x, y) + u * (g(p[b], x - 1, y) - g(p[a], x, y));
+    const l2 = g(p[a + 1], x, y - 1) + u * (g(p[b + 1], x - 1, y - 1) - g(p[a + 1], x, y - 1));
+    return (l1 + v * (l2 - l1)) * 0.95;
+  };
+}
+const fbm = (n, x, y, oct = 5) => { let s = 0, a = 0.5, f = 1, t = 0; for (let i = 0; i < oct; i++) { s += a * n(x * f, y * f); t += a; a *= 0.5; f *= 2.03; } return s / t; };
+
+/** Voxel world container. idx = (y*SZ + z)*SX + x */
+const world = { SX: 0, SZ: 0, H: CONFIG.H, vox: null, heights: null, prov: null, provNames: [], mode: 'proc', seed: CONFIG.SEED, village: null };
+const vIdx = (x, y, z) => (y * world.SZ + z) * world.SX + x;
+const inB = (x, y, z) => x >= 0 && z >= 0 && y >= 0 && x < world.SX && z < world.SZ && y < world.H;
+const getV = (x, y, z) => inB(x, y, z) ? world.vox[vIdx(x, y, z)] : AIR;
+const setV = (x, y, z, t) => { if (inB(x, y, z)) world.vox[vIdx(x, y, z)] = t; };
+
+function allocWorld(SX, SZ) {
+  world.SX = SX; world.SZ = SZ; world.vox = new Uint8Array(SX * SZ * world.H);
+  world.heights = new Int16Array(SX * SZ); world.prov = null; world.village = null;
+}
+
+/** Fill a column: top block + 3 layers sub-soil + stone below. */
+function fillColumn(x, z, h, top) {
+  const sub = top === B.sand ? B.sand : (top === B.stone || top === B.snow) ? B.stone : B.dirt;
+  for (let y = 0; y <= h; y++) setV(x, y, z, y === h ? top : (y >= h - 3 ? sub : B.stone));
+}
+
+function topTypeFor(h, slope, sea) {
+  if (h <= sea - 1) return slope > 1 ? B.stone : (h < sea - 3 ? B.dirt : B.sand);
+  if (h <= sea + 1) return B.sand;
+  if (h >= sea + 22) return B.snow;
+  if (h >= sea + 16 || slope >= 4) return B.stone;
+  return B.grass;
+}
+
+function generateProcedural(seed) {
+  const S = CONFIG.SIZE, SEA = CONFIG.SEA, rand = mulberry32(seed);
+  allocWorld(S, S); world.mode = 'proc'; world.seed = seed;
+  const n1 = makePerlin(rand), n2 = makePerlin(rand), n3 = makePerlin(rand);
+  const H = world.heights;
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const e = fbm(n1, x * 0.021 + 3.1, z * 0.021 + 7.7) * 0.5 + 0.5;             // continent
+    const r = 1 - Math.abs(fbm(n2, x * 0.03, z * 0.03, 4));                      // ridges
+    let h = 1.5 + Math.pow(e, 1.5) * 26 + r * r * 14 * smooth(0.48, 0.78, e);
+    const rv = Math.abs(fbm(n3, x * 0.016 + 40, z * 0.016 - 20, 3));              // river band
+    if (rv < 0.045 && h < SEA + 12) h = THREE.MathUtils.lerp(SEA - 2.5, h, Math.pow(rv / 0.045, 2));
+    H[z * S + x] = Math.max(1, Math.min(CONFIG.H - 12, Math.round(h)));
+  }
+  placeVillageSite(rand);
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const h = H[z * S + x]; fillColumn(x, z, h, topTypeFor(h, slopeAt(x, z), SEA));
+  }
+  if (world.village) buildVillage(rand);
+  plantTrees(rand, CONFIG.TREE_DENSITY);
+}
+function smooth(a, b, t) { t = Math.min(1, Math.max(0, (t - a) / (b - a))); return t * t * (3 - 2 * t); }
+function hAt(x, z) { x = Math.max(0, Math.min(world.SX - 1, x)); z = Math.max(0, Math.min(world.SZ - 1, z)); return world.heights[z * world.SX + x]; }
+function slopeAt(x, z) { const h = hAt(x, z); return Math.max(Math.abs(h - hAt(x + 1, z)), Math.abs(h - hAt(x - 1, z)), Math.abs(h - hAt(x, z + 1)), Math.abs(h - hAt(x, z - 1))); }
+
+/** Find a flat-ish dry area, flatten it, remember it in world.village. */
+function placeVillageSite(rand) {
+  const S = world.SX, R = 12, SEA = CONFIG.SEA; let best = null;
+  for (let cz = R + 4; cz < S - R - 4; cz += 3) for (let cx = R + 4; cx < S - R - 4; cx += 3) {
+    let mn = 1e9, mx = -1e9, sum = 0, n = 0;
+    for (let dz = -R; dz <= R; dz += 2) for (let dx = -R; dx <= R; dx += 2) { const h = hAt(cx + dx, cz + dz); mn = Math.min(mn, h); mx = Math.max(mx, h); sum += h; n++; }
+    if (mn < SEA + 2 || mx > SEA + 14) continue;
+    const score = (mx - mn) + Math.hypot(cx - S / 2, cz - S / 2) * 0.08;
+    if (!best || score < best.score) best = { cx, cz, score, h0: Math.round(sum / n) };
+  }
+  if (!best) return;
+  world.village = best;
+  for (let dz = -R - 4; dz <= R + 4; dz++) for (let dx = -R - 4; dx <= R + 4; dx++) {
+    const x = best.cx + dx, z = best.cz + dz, d = Math.max(Math.abs(dx), Math.abs(dz));
+    const t = d <= R ? 1 : 1 - (d - R) / 5;
+    world.heights[z * S + x] = Math.round(THREE.MathUtils.lerp(world.heights[z * S + x], best.h0, t));
+  }
+}
+
+function buildVillage(rand) {
+  const { cx, cz, h0 } = world.village, y0 = h0 + 1;
+  const path = (x, z) => { if (getV(x, h0, z) !== AIR) setV(x, h0, z, B.path); };
+  for (let d = -12; d <= 12; d++) for (const o of [-1, 0]) { path(cx + d, cz + o); path(cx + o, cz + d); }   // main streets
+  for (let dz = -3; dz <= 2; dz++) for (let dx = -3; dx <= 2; dx++) path(cx + dx, cz + dz);                  // plaza
+  // well
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (dx || dz) setV(cx + dx - 1, y0, cz + dz - 1, B.stone);
+  setV(cx - 2, y0 + 1, cz - 2, B.wood); setV(cx, y0 + 1, cz, B.wood); setV(cx - 2, y0 + 1, cz, B.wood); setV(cx, y0 + 1, cz - 2, B.wood);
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) setV(cx + dx - 1, y0 + 2, cz + dz - 1, B.roof);
+  // lantern posts at plaza corners
+  for (const [dx, dz] of [[-4, -4], [3, -4], [-4, 3], [3, 3]]) { setV(cx + dx, y0, cz + dz, B.wood); setV(cx + dx, y0 + 1, cz + dz, B.wood); setV(cx + dx, y0 + 2, cz + dz, B.lantern); }
+  // houses [dx, dz, w, d, doorSide]  doorSide: facing the nearest street
+  const houses = [[-10, -9, 6, 5, 'z+'], [3, -10, 6, 6, 'z+'], [-10, 3, 5, 6, 'x+'], [-9, 9, 5, 4, 'z-'], [9, -4, 4, 5, 'z+']];
+  for (const [dx, dz, w, d, door] of houses) house(cx + dx, cz + dz, w, d, y0, door, rand);
+  // farm (south-east quadrant)
+  for (let dz = 3; dz <= 9; dz++) for (let dx = 3; dx <= 10; dx++) setV(cx + dx, h0, cz + dz, dz % 3 === 0 ? B.path : B.crop);
+  for (let dx = 2; dx <= 11; dx++) { setV(cx + dx, y0, cz + 2, B.wood); setV(cx + dx, y0, cz + 10, B.wood); }
+}
+
+function house(x0, z0, w, d, y0, door, rand) {
+  for (let z = z0; z < z0 + d; z++) for (let x = x0; x < x0 + w; x++) {
+    setV(x, y0 - 1, z, B.plank);
+    const edgeX = x === x0 || x === x0 + w - 1, edgeZ = z === z0 || z === z0 + d - 1;
+    if (!edgeX && !edgeZ) continue;
+    for (let y = y0; y < y0 + 3; y++) setV(x, y, z, edgeX && edgeZ ? B.wood : B.plank);
+    const midX = x === x0 + (w >> 1), midZ = z === z0 + (d >> 1);
+    if ((edgeZ && midX && !edgeX) || (edgeX && midZ && !edgeZ)) setV(x, y0 + 1, z, B.lantern);           // glowing windows
+  }
+  const dc = door === 'z+' ? [x0 + (w >> 1), z0 + d - 1, 0, 1] : door === 'z-' ? [x0 + (w >> 1), z0, 0, -1] : [x0 + w - 1, z0 + (d >> 1), 1, 0];
+  setV(dc[0], y0, dc[1], AIR); setV(dc[0], y0 + 1, dc[1], AIR);
+  for (let s = 1; s < 9; s++) { const x = dc[0] + dc[2] * s, z = dc[1] + dc[3] * s; if (getV(x, y0 - 1, z) === B.path) break; if (getV(x, y0, z) !== AIR) break; setV(x, y0 - 1, z, B.path); }
+  for (let k = 0; ; k++) {                                                                                  // stepped roof
+    const xa = x0 - 1 + k, xb = x0 + w - k, za = z0 - 1 + k, zb = z0 + d - k; if (xa > xb || za > zb) break;
+    for (let z = za; z <= zb; z++) for (let x = xa; x <= xb; x++) if (k === 0 ? (x === xa || x === xb || z === za || z === zb) || true : true) setV(x, y0 + 3 + k, z, B.roof);
+    if (k > 0) for (let z = za + 1; z < zb; z++) for (let x = xa + 1; x < xb; x++) setV(x, y0 + 3 + k - 1, z, getV(x, y0 + 3 + k - 1, z) === B.roof ? B.roof : B.plank);
+  }
+  if (rand() < 0.7) { setV(x0 + 1, y0 + 4, z0 + 1, B.stone); setV(x0 + 1, y0 + 5, z0 + 1, B.stone); }       // chimney
+}
+
+function plantTrees(rand, density) {
+  const S = world.SX, SZ = world.SZ, v = world.village;
+  for (let z = 3; z < SZ - 3; z++) for (let x = 3; x < S - 3; x++) {
+    if (v && Math.abs(x - v.cx) < 15 && Math.abs(z - v.cz) < 15) continue;
+    const h = topSolid(x, z); if (h < 0 || getV(x, h, z) !== B.grass) continue;
+    if (rand() > density) continue;
+    let clear = true; for (let dz = -2; dz <= 2 && clear; dz++) for (let dx = -2; dx <= 2; dx++) if (getV(x + dx, h + 1, z + dz) !== AIR) { clear = false; break; }
+    if (!clear) continue;
+    const pine = h > CONFIG.SEA + 11 || rand() < 0.25, th = pine ? 5 + (rand() * 3 | 0) : 4 + (rand() * 2 | 0);
+    for (let y = 1; y <= th; y++) setV(x, h + y, z, B.wood);
+    const top = h + th;
+    if (pine) {
+      for (let y = top - 3, r = 2; y <= top + 1; y++, r = Math.max(0, r - (y % 2 ? 1 : 0))) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++)
+        if (Math.abs(dx) + Math.abs(dz) <= r + 0.5 && getV(x + dx, y, z + dz) === AIR) setV(x + dx, y, z + dz, B.leaf);
+      setV(x, top + 1, z, B.leaf);
+    } else {
+      for (let dy = -2; dy <= 1; dy++) { const r = dy <= -1 ? 2 : 1;
+        for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) === r && Math.abs(dz) === r && rand() < 0.6) continue;
+          if (getV(x + dx, top + dy, z + dz) === AIR) setV(x + dx, top + dy, z + dz, B.leaf);
+        } }
+      setV(x, top + 2, z, B.leaf);
+    }
+  }
+}
+function topSolid(x, z) { for (let y = world.H - 1; y >= 0; y--) if (getV(x, y, z) !== AIR) return y; return -1; }
+
+// Rough elevation bias per province for the real-map mode (0..1). Demo values, not survey data.
+const ALT_HINT = { '西藏自治区': 1, '青海省': 0.86, '云南省': 0.55, '四川省': 0.5, '甘肃省': 0.52, '新疆维吾尔自治区': 0.46, '贵州省': 0.42,
+  '宁夏回族自治区': 0.4, '内蒙古自治区': 0.36, '山西省': 0.36, '陕西省': 0.34, '重庆市': 0.3, '台湾省': 0.3 };
+
+function eachRing(g, fn) {
+  if (!g) return;
+  if (g.type === 'Polygon') g.coordinates.forEach(fn);
+  else if (g.type === 'MultiPolygon') g.coordinates.forEach(p => p.forEach(fn));
+}
+
+async function fetchChina() {
+  const res = await fetch(CONFIG.REAL_URL);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+function generateReal(geo) {
+  const S = CONFIG.REAL_SIZE, SEA = CONFIG.SEA, rand = mulberry32(CONFIG.SEED + 7);
+  allocWorld(S, S); world.mode = 'real';
+  const feats = geo.features.filter(f => !String(f.properties.adcode).includes('JD') && f.geometry);
+  const fc = { type: 'FeatureCollection', features: feats };
+  // Fit on a MultiPoint of all vertices: DataV rings are counter-clockwise (RFC 7946) and d3-geo's
+  // spherical clipping would treat polygons as their complement, so we project points and draw rings ourselves.
+  const allPts = []; feats.forEach(f => eachRing(f.geometry, r => { for (let i = 0; i < r.length; i += 4) if (r[i][1] > 17) allPts.push(r[i]); })); // skip far-south islets so the mainland fills the grid
+  const proj = geoMercator().center([104, 36]).fitExtent([[3, 3], [S - 3, S - 3]], { type: 'MultiPoint', coordinates: allPts });
+  // Rasterise: fill each feature with a unique red value (index*7) on an offscreen canvas, sample cell centers.
+  const K = 4, cv = document.createElement('canvas'); cv.width = cv.height = S * K;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  feats.forEach((f, i) => {
+    ctx.beginPath();
+    eachRing(f.geometry, r => r.forEach((c, j) => { const [x, y] = proj(c); j ? ctx.lineTo(x * K, y * K) : ctx.moveTo(x * K, y * K); }));
+    ctx.fillStyle = `rgb(${(i + 1) * 7},0,0)`; ctx.fill('evenodd');
+  });
+  const px = ctx.getImageData(0, 0, S * K, S * K).data;
+  world.prov = new Int16Array(S * S).fill(-1); world.provNames = feats.map(f => f.properties.name);
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const o = ((z * K + K / 2) * S * K + (x * K + K / 2)) * 4;
+    if (px[o + 3] === 255 && px[o] % 7 === 0 && px[o] > 0) world.prov[z * S + x] = px[o] / 7 - 1;
+  }
+  const n1 = makePerlin(rand), base = feats.map(f => (ALT_HINT[f.properties.name] ?? 0.12 + rand() * 0.14) * 20 + rand() * 2.5);
+  const isCrop = feats.map(() => rand() < 0.35);
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const p = world.prov[z * S + x], nz = fbm(n1, x * 0.06, z * 0.06, 4);
+    world.heights[z * S + x] = p < 0 ? Math.round(SEA - 3 + nz * 2) : Math.max(SEA + 1, Math.round(SEA + 1 + base[p] + nz * 4 + (base[p] > 10 ? Math.abs(nz) * 6 : 0)));
+  }
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const i = z * S + x, p = world.prov[i], h = world.heights[i];
+    let t = topTypeFor(h, p < 0 ? 0 : 0, SEA);
+    if (p >= 0) {
+      const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => (x + dx < 0 || z + dz < 0 || x + dx >= S || z + dz >= S) ? -1 : world.prov[(z + dz) * S + x + dx]);
+      if (h >= SEA + 21) t = B.snow; else if (h >= SEA + 15) t = B.stone; else t = isCrop[p] ? B.crop : B.grass;
+      if (nb.some(q => q < 0) && h <= SEA + 2) t = B.sand;
+      else if (nb.some(q => q >= 0 && q !== p)) t = B.path;                     // province border
+    }
+    fillColumn(x, z, h, t);
+  }
+  plantTrees(rand, 0.012);
+  feats.forEach(f => {                                                            // lantern tower at each centroid
+    const c = f.properties.centroid || f.properties.center; if (!c) return;
+    const [gx, gz] = proj(c).map(Math.floor); if (gx < 0 || gz < 0 || gx >= S || gz >= S) return;
+    const h = topSolid(gx, gz); for (let y = 1; y <= 3; y++) setV(gx, h + y, gz, B.wood); setV(gx, h + 4, gz, B.lantern);
+  });
+}
+
+/* =============================================================================
+ * SCENE — renderer, camera, controls, sky, lights, post-fx
+ * ===========================================================================*/
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(CONFIG.CAMERA.fov, innerWidth / innerHeight, 0.5, 2000);
+camera.position.set(170, 150, 190);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(...CONFIG.CAMERA.target);
+controls.enableDamping = true; controls.dampingFactor = 0.06;
+controls.maxPolarAngle = 1.42; controls.minDistance = 25; controls.maxDistance = 320;
+controls.autoRotate = true; controls.autoRotateSpeed = 0.35;
+controls.addEventListener('start', () => { controls.autoRotate = false; intro.t = 1; });
+
+// Sky dome (gradient + sun/moon discs)
+const skyU = { uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uBottom: { value: new THREE.Color() },
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() }, uSunVis: { value: 1 }, uMoonVis: { value: 0 } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), new THREE.ShaderMaterial({
+  uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+  fragmentShader: `uniform vec3 uTop,uHorizon,uBottom,uSunDir,uSunColor; uniform float uSunVis,uMoonVis; varying vec3 vDir;
+    void main(){ vec3 d = normalize(vDir); float h = d.y;
+      vec3 c = mix(uHorizon, uTop, smoothstep(0.0, 0.55, h)); c = mix(c, uBottom, smoothstep(0.0, -0.25, h));
+      float s = max(dot(d, uSunDir), 0.0); c += uSunColor * (pow(s, 900.0) * 4.0 + pow(s, 14.0) * 0.35) * uSunVis;
+      float m = max(dot(d, -uSunDir * vec3(1.0,-1.0,1.0)), 0.0); c += vec3(0.85,0.9,1.0) * (pow(m, 1400.0) * 2.5 + pow(m, 40.0) * 0.08) * uMoonVis;
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+scene.add(sky);
+
+const stars = (() => { const g = new THREE.BufferGeometry(), N = 1200, p = new Float32Array(N * 3), r = mulberry32(99);
+  for (let i = 0; i < N; i++) { const u = r() * Math.PI * 2, v = Math.acos(r() * 0.95); p.set([Math.sin(v) * Math.cos(u) * 800, Math.cos(v) * 800, Math.sin(v) * Math.sin(u) * 800], i * 3); }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false })); })();
+scene.add(stars);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x554433, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 420 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+scene.add(hemi, sun, sun.target);
+scene.fog = new THREE.Fog(0xffffff, 220, 620);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.4, 0.85);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+/* =============================================================================
+ * LAYERS — block materials, instanced meshes, water, clouds, base, highlight
+ * ===========================================================================*/
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const blockMats = BLOCKS.map((b, i) => b && makeBlockMaterial(b));
+
+function makeBlockMaterial(b) {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  m.userData.u = { uTop: { value: new THREE.Color() }, uSide: { value: new THREE.Color() }, uStrip: { value: b.strip ? 1 : 0 },
+    uNoise: { value: 0.08 }, uEdge: { value: -0.2 }, uEdgeW: { value: 0.1 }, uEdgeGlow: { value: 0 }, uEdgeColor: { value: new THREE.Color() },
+    uGlow: { value: b.glow ? 1 : 0 } };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, m.userData.u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjN; varying vec2 vUvB; varying vec3 vSeed;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObjN = normal; vUvB = uv; vSeed = vec3(0.0);
+        #ifdef USE_INSTANCING
+          vSeed = instanceMatrix[3].xyz;
+        #endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vObjN; varying vec2 vUvB; varying vec3 vSeed;
+        uniform vec3 uTop, uSide, uEdgeColor; uniform float uStrip, uNoise, uEdge, uEdgeW, uEdgeGlow, uGlow;
+        float vxHash(float n){ return fract(sin(n) * 43758.5453123); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 vxN = normalize(vObjN);
+        float vxTop = step(0.5, vxN.y), vxBot = step(0.5, -vxN.y);
+        float vxSeed = dot(vSeed, vec3(12.9898, 78.233, 37.719));
+        vec3 vxBase = mix(uSide, uTop, vxTop);
+        float vxCut = 0.78 + 0.12 * vxHash(floor(vUvB.x * 8.0) + vxSeed + vxN.x * 3.0 + vxN.z * 5.0);
+        vxBase = mix(vxBase, uTop, uStrip * (1.0 - vxTop) * (1.0 - vxBot) * step(vxCut, vUvB.y));
+        vec2 vxPx = floor(vUvB * 8.0);
+        vxBase *= 1.0 + (vxHash(vxPx.x * 1.7 + vxPx.y * 57.3 + vxSeed + vxN.x * 9.1 + vxN.y * 4.3 + vxN.z * 2.9) - 0.5) * 2.0 * uNoise;
+        float vxShade = vxTop > 0.5 ? 1.0 : (vxBot > 0.5 ? 0.55 : (abs(vxN.x) > 0.5 ? 0.80 : 0.90));
+        vec2 vxD = abs(vUvB - 0.5) * 2.0; float vxEdge = smoothstep(1.0 - uEdgeW, 1.0, max(vxD.x, vxD.y));
+        diffuseColor.rgb *= vxBase * vxShade * (1.0 + uEdge * vxEdge);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += uEdgeColor * vxEdge * uEdgeGlow * mix(0.35, 1.0, vxTop) + vxBase * uGlow * (0.75 + 0.25 * vxHash(vxSeed));`);
+  };
+  return m;
+}
+
+const worldGroup = new THREE.Group(); scene.add(worldGroup);
+let blockMeshes = [], waterTop, waterSide, basePlate, visibleCount = 0;
+
+// Water: animated, translucent; analytic normals for specular glints.
+const waterU = { uTime: { value: 0 } };
+const waterMat = new THREE.MeshPhongMaterial({ color: 0x3b7dd8, transparent: true, opacity: 0.72, shininess: 90, specular: 0x99bbff, depthWrite: false });
+waterMat.onBeforeCompile = (sh) => {
+  sh.uniforms.uTime = waterU.uTime;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', `#include <common>
+      uniform float uTime;
+      float wv(vec2 p){ return sin(p.x*0.55+uTime*1.3)*0.06 + sin(p.y*0.43-uTime*1.1)*0.05 + sin((p.x+p.y)*0.9+uTime*2.1)*0.03; }`)
+    .replace('#include <beginnormal_vertex>', `vec2 wp = (modelMatrix * vec4(position,1.0)).xz; float e = 0.1;
+      vec3 objectNormal = normalize(vec3(-(wv(wp+vec2(e,0.))-wv(wp-vec2(e,0.)))/(2.*e), 1.0, -(wv(wp+vec2(0.,e))-wv(wp-vec2(0.,e)))/(2.*e)));
+      #ifdef USE_TANGENT
+        vec3 objectTangent = vec3( tangent.xyz );
+      #endif`)
+    .replace('#include <begin_vertex>', `vec3 transformed = vec3(position); transformed.y += wv(wp);`);
+};
+const waterSideMat = new THREE.MeshLambertMaterial({ color: 0x3b7dd8, transparent: true, opacity: 0.45, depthWrite: false });
+const baseMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.9 });
+
+// Hover highlight
+const hlGroup = new THREE.Group();
+const hlBox = new THREE.Mesh(new THREE.BoxGeometry(1.04, 1.04, 1.04), new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.22, depthWrite: false }));
+const hlEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.06, 1.06, 1.06)), new THREE.LineBasicMaterial({ color: 0xffeb3b }));
+hlGroup.add(hlBox, hlEdges); hlGroup.visible = false; scene.add(hlGroup);
+
+// Voxel clouds
+const clouds = (() => {
+  const r = mulberry32(5), parts = [];
+  for (let c = 0; c < 10; c++) { const cx = (r() - 0.5) * 220, cz = (r() - 0.5) * 160, n = 5 + (r() * 8 | 0);
+    for (let k = 0; k < n; k++) parts.push([cx + (r() - 0.5) * 16, 36 + (r() < 0.3 ? 1.2 : 0), cz + (r() - 0.5) * 9, 3 + r() * 5, 1.2, 3 + r() * 4]); }
+  const mesh = new THREE.InstancedMesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, emissive: 0x666666 }), parts.length);
+  mesh.userData.parts = parts; mesh.frustumCulled = false; mesh.castShadow = true; return mesh;
+})();
+scene.add(clouds);
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+function updateClouds(t) {
+  const P = clouds.userData.parts;
+  for (let i = 0; i < P.length; i++) { const p = P[i]; let x = ((p[0] + t * 1.6 + 110) % 220 + 220) % 220 - 110;
+    clouds.setMatrixAt(i, _m4.compose(_v.set(x, p[1], p[2]), _q, _s.set(p[3], p[4], p[5]))); }
+  clouds.instanceMatrix.needsUpdate = true;
+}
+
+function disposeWorld() {
+  for (const m of blockMeshes) { worldGroup.remove(m); m.dispose(); }
+  blockMeshes = [];
+  for (const m of [waterTop, waterSide, basePlate]) if (m) { worldGroup.remove(m); m.geometry.dispose(); }
+}
+
+/** Emit only blocks with at least one exposed face; one InstancedMesh per type. */
+function buildMeshes() {
+  disposeWorld();
+  const { SX, SZ, H } = world, ox = -SX / 2 + 0.5, oz = -SZ / 2 + 0.5;
+  const lists = BLOCKS.map(() => []);
+  const solid = (x, y, z) => { if (y < 0) return true; if (x < 0 || z < 0 || x >= SX || z >= SZ || y >= H) return false; return world.vox[vIdx(x, y, z)] !== AIR; };
+  for (let y = 0; y < H; y++) for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
+    const t = world.vox[vIdx(x, y, z)]; if (t === AIR) continue;
+    if (solid(x + 1, y, z) && solid(x - 1, y, z) && solid(x, y + 1, z) && solid(x, y, z + 1) && solid(x, y, z - 1) && solid(x, y - 1, z)) continue;
+    let occ = 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && solid(x + dx, y + 1, z + dz)) occ++;
+    lists[t].push(x, y, z, occ);
+  }
+  visibleCount = 0;
+  const rand = mulberry32(world.seed), col = new THREE.Color();
+  lists.forEach((L, t) => {
+    if (!t || !L.length) return;
+    const n = L.length / 4, mesh = new THREE.InstancedMesh(boxGeo, blockMats[t], n);
+    for (let i = 0; i < n; i++) {
+      const x = L[i * 4], y = L[i * 4 + 1], z = L[i * 4 + 2], occ = L[i * 4 + 3];
+      mesh.setMatrixAt(i, _m4.makeTranslation(x + ox, y + 0.5, z + oz));
+      const b = (1 - occ * 0.075) * (0.94 + rand() * 0.1) * (BLOCKS[t].glow ? 1 : 1);
+      mesh.setColorAt(i, col.setScalar(b));
+    }
+    mesh.castShadow = BLOCKS[t].key !== 'lantern'; mesh.receiveShadow = true; mesh.frustumCulled = false;
+    mesh.userData.type = t; worldGroup.add(mesh); blockMeshes.push(mesh); visibleCount += n;
+  });
+  const wy = CONFIG.SEA + 0.85;
+  waterTop = new THREE.Mesh(new THREE.PlaneGeometry(SX, SZ, SX, SZ).rotateX(-Math.PI / 2), waterMat);
+  waterTop.position.y = wy; waterTop.renderOrder = 2; waterTop.receiveShadow = true;
+  const sideGeo = new THREE.BoxGeometry(SX, wy, SZ); sideGeo.clearGroups(); sideGeo.addGroup(0, 12, 0); sideGeo.addGroup(24, 12, 0); // ±x, ±z faces only
+  waterSide = new THREE.Mesh(sideGeo, waterSideMat); waterSide.position.y = wy / 2; waterSide.renderOrder = 1;
+  basePlate = new THREE.Mesh(new THREE.BoxGeometry(SX + 3, 2.5, SZ + 3), baseMat); basePlate.position.y = -1.25; basePlate.receiveShadow = true;
+  worldGroup.add(waterTop, waterSide, basePlate);
+  const span = Math.max(SX, SZ) * 0.62;
+  Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span }); sun.shadow.camera.updateProjectionMatrix();
+  updateStats();
+}
+
+/* =============================================================================
+ * THEME APPLICATION + DAY / NIGHT
+ * ===========================================================================*/
+let THEME = THEMES[CONFIG.THEME], themeKey = CONFIG.THEME, timeOfDay = CONFIG.START_TIME;
+const C = (h) => new THREE.Color(h);
+const biome = (k) => C(THEME.biomes[k] || BLOCK_DEFAULTS[k] || '#ff00ff');
+
+function applyTheme(key) {
+  themeKey = key; THEME = THEMES[key]; const st = THEME.voxelStyle;
+  BLOCKS.forEach((b, i) => { if (!b) return; const m = blockMats[i], u = m.userData.u;
+    u.uTop.value.copy(biome(b.top)); u.uSide.value.copy(biome(b.side)); u.uNoise.value = st.noise; u.uEdge.value = st.edge; u.uEdgeW.value = st.edgeW;
+    u.uEdgeGlow.value = b.glow ? 0 : st.edgeGlow; u.uEdgeColor.value.set(st.edgeColor || THEME.border.color);
+    const holo = !!st.holo;
+    if (m.transparent !== holo) { m.transparent = holo; m.depthWrite = !holo; m.blending = holo ? THREE.AdditiveBlending : THREE.NormalBlending; m.needsUpdate = true; }
+    m.opacity = holo ? (b.glow ? 0.6 : st.opacity) : 1;
+  });
+  waterMat.color.copy(biome('water')); waterSideMat.color.copy(biome('water')).multiplyScalar(0.8);
+  waterMat.opacity = st.holo ? 0.25 : 0.72; waterMat.specular.set(st.holo ? '#003330' : '#bcd6ff');
+  baseMat.color.copy(biome('dirt')).multiplyScalar(st.holo ? 0.25 : 0.55);
+  renderer.shadowMap.enabled = !st.holo; sun.castShadow = !st.holo; blockMats.forEach(m => m && (m.needsUpdate = true)); baseMat.needsUpdate = true;
+  clouds.visible = st.clouds > 0; clouds.material.opacity = st.clouds;
+  hlBox.material.color.set(THEME.highlight); hlEdges.material.color.set(THEME.highlight);
+  // UI tokens
+  const root = document.documentElement.style;
+  root.setProperty('--hl', THEME.highlight); root.setProperty('--stat', st.dark ? THEME.accent[0] : THEME.highlight); root.setProperty('--panel', st.panel);
+  root.setProperty('--fg', st.dark ? '#22324a' : '#ffffff'); root.setProperty('--line', st.dark ? 'rgba(30,50,80,.2)' : 'rgba(255,255,255,.18)');
+  root.setProperty('--font', THEME.font.family + ",'PingFang SC','Microsoft YaHei',sans-serif");
+  document.querySelectorAll('.tbtn').forEach(b => b.classList.toggle('on', b.dataset.k === key));
+  renderLegend(); setTimeOfDay(timeOfDay);
+}
+
+const NIGHT_TOP = C('#040818'), NIGHT_HOR = C('#121a38'), DUSK = C('#ff8a4c'), MOON = C('#8ea8ff');
+function setTimeOfDay(h) {
+  timeOfDay = (h + 24) % 24; const st = THEME.voxelStyle;
+  const a = (timeOfDay - 6) / 12 * Math.PI, el = Math.sin(a);
+  const dir = new THREE.Vector3(Math.cos(a) * 0.85, el, 0.5).normalize();
+  const day = smooth(-0.12, 0.3, el), dusk = Math.exp(-Math.pow(el / 0.2, 2));
+  const dark = st.holo || st.edgeGlow > 0; // dark themes keep a night-ish sky
+  const top = C(THEME.backgroundGradient[1]), hor = C(THEME.backgroundGradient[0]);
+  if (!dark) { [top, hor].forEach((c, i) => c.lerp(i ? NIGHT_HOR : NIGHT_TOP, 1 - day)); hor.lerp(DUSK, dusk * 0.3); top.lerp(DUSK, dusk * 0.06); }
+  else { top.multiplyScalar(0.6 + 0.4 * day); hor.lerp(C(THEME.border.color), 0.08 + dusk * 0.12).multiplyScalar(0.7 + 0.3 * day); }
+  skyU.uTop.value.copy(top); skyU.uHorizon.value.copy(hor); skyU.uBottom.value.copy(hor).multiplyScalar(0.7);
+  skyU.uSunDir.value.copy(dir); skyU.uSunColor.value.copy(C(THEME.lights.directional[0])).lerp(DUSK, dusk);
+  skyU.uSunVis.value = smooth(-0.1, 0.05, el) * (dark ? 0.5 : 1); skyU.uMoonVis.value = 1 - day;
+  stars.material.opacity = (1 - day) * 0.9 + (dark ? 0.35 : 0);
+  // light: sun by day, moon by night
+  const lightDir = el > -0.05 ? dir : dir.clone().multiply(new THREE.Vector3(-1, -1, -1));
+  const sunCol = C(THEME.lights.directional[0]).lerp(DUSK, dusk * 0.8).lerp(MOON, 1 - day);
+  sun.color.copy(sunCol); sun.intensity = THREE.MathUtils.lerp(0.35, THEME.lights.directional[1] * 2.0, day) * (st.holo ? 0.6 : 1);
+  sun.position.copy(lightDir).multiplyScalar(220).add(controls.target); sun.target.position.copy(controls.target);
+  hemi.color.copy(C(THEME.lights.ambient[0])).lerp(top, 0.35); hemi.groundColor.copy(biome('dirt')).multiplyScalar(0.6);
+  hemi.intensity = THEME.lights.ambient[1] * THREE.MathUtils.lerp(0.55, 1.5, day) * (st.lightBoost || 1);
+  scene.fog.color.copy(hor);
+  // lanterns glow at night; bloom
+  const glow = st.holo ? 0.9 : THREE.MathUtils.lerp(2.2, 0.25, day);
+  blockMats[B.lantern].userData.u.uGlow.value = glow;
+  const pb = THEME.postfx.bloom;
+  if (pb) { const s = st.bloomScale ?? 1; bloom.strength = pb.strength * s * (1.15 - 0.3 * day); bloom.radius = pb.radius; bloom.threshold = Math.max(pb.threshold, st.bloomMinThreshold ?? 0.05); }
+  else { bloom.strength = (1 - day) * 0.9; bloom.radius = 0.5; bloom.threshold = 0.82; }
+  bloom.enabled = bloom.strength > 0.02;
+  const hh = Math.floor(timeOfDay), mm = Math.floor((timeOfDay - hh) * 60);
+  document.getElementById('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  document.getElementById('time').value = timeOfDay;
+}
+
+/* =============================================================================
+ * INTERACTION — UI, DDA voxel picking, tooltip, mode switch
+ * ===========================================================================*/
+const $ = (id) => document.getElementById(id);
+const themesEl = $('themes');
+for (const [k, t] of Object.entries(THEMES)) {
+  const b = document.createElement('button'); b.className = 'tbtn'; b.dataset.k = k;
+  const bm = t.biomes; b.innerHTML = `<i style="background:linear-gradient(90deg,${bm.grass} 0 33%,${bm.water} 33% 66%,${t.highlight} 66%)"></i>${t.label}`;
+  b.onclick = () => applyTheme(k); themesEl.appendChild(b);
+}
+function renderLegend() {
+  const keys = ['grass', 'sand', 'stone', 'snow', 'wood', 'leaf', 'plank', 'roof', 'crop', 'lantern'];
+  $('legend').innerHTML = '<div class="lbl">方块图例 BLOCKS</div>' +
+    keys.map(k => `<div class="it"><span class="sw" style="background:${THEME.biomes[BLOCKS[B[k]].top] || BLOCK_DEFAULTS[BLOCKS[B[k]].top]}"></span>${BLOCKS[B[k]].name}</div>`).join('') +
+    `<div class="it"><span class="sw" style="background:${THEME.biomes.water}"></span>水</div>`;
+}
+function updateStats() {
+  $('stBlocks').textContent = visibleCount.toLocaleString('zh-CN');
+  $('stGrid').textContent = `${world.SX}×${world.SZ}`;
+  $('stSeed').textContent = world.mode === 'real' ? 'DataV' : String(world.seed);
+  $('titleText').textContent = world.mode === 'real' ? '体素中国' : '体素世界';
+  $('subText').textContent = world.mode === 'real' ? '省级行政区栅格化 · 高度为示例值' : '程序化地形 · 村庄 · 昼夜循环';
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 5000); }
+const loading = { el: $('loading'), show(txt) { $('loadingText').textContent = txt; this.el.style.display = 'flex'; this.el.style.opacity = 1; },
+  hide() { this.el.style.opacity = 0; setTimeout(() => this.el.style.display = 'none', 500); } };
+const nextFrame = () => new Promise(r => setTimeout(r, 40));
+
+async function setMode(mode) {
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('seedBtn').style.display = mode === 'proc' ? '' : 'none';
+  if (mode === 'real') {
+    loading.show('正在加载 DataV 中国省级边界…'); await nextFrame();
+    try { generateReal(await fetchChina()); }
+    catch (e) { console.warn(e); toast('真实地图数据加载失败（' + e.message + '），已回退到程序化世界'); return setMode('proc'); }
+  } else { loading.show('正在生成体素世界…'); await nextFrame(); generateProcedural(world.seed); }
+  buildMeshes(); hlGroup.visible = false; loading.hide();
+}
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('seedBtn').onclick = () => { world.seed = (Math.random() * 1e9) | 0; setMode('proc'); };
+$('time').oninput = (e) => { playing = false; $('playBtn').textContent = '▶ 昼夜'; setTimeOfDay(+e.target.value); };
+let playing = false;
+$('playBtn').onclick = () => { playing = !playing; $('playBtn').textContent = playing ? '⏸ 暂停' : '▶ 昼夜'; };
+
+// DDA voxel traversal (Amanatides & Woo) in grid space; also tests the water plane.
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let mouseDirty = false, mouseXY = [0, 0];
+function pickVoxel(r) {
+  const { SX, SZ, H } = world, o = r.origin.clone().add(new THREE.Vector3(SX / 2, 0, SZ / 2)), d = r.direction;
+  // clip to grid box
+  let t0 = 0, t1 = 1e4;
+  for (const [oa, da, max] of [[o.x, d.x, SX], [o.y, d.y, H], [o.z, d.z, SZ]]) {
+    if (Math.abs(da) < 1e-9) { if (oa < 0 || oa > max) return null; continue; }
+    let ta = (0 - oa) / da, tb = (max - oa) / da; if (ta > tb) [ta, tb] = [tb, ta]; t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+  }
+  if (t0 > t1) return null;
+  const wy = CONFIG.SEA + 0.85, tw = d.y < 0 ? (wy - o.y) / d.y : Infinity;
+  const p = o.clone().addScaledVector(d, t0 + 1e-4);
+  let x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z);
+  const sx = Math.sign(d.x), sy = Math.sign(d.y), sz = Math.sign(d.z);
+  const tdx = Math.abs(1 / d.x), tdy = Math.abs(1 / d.y), tdz = Math.abs(1 / d.z);
+  let tmx = t0 + (sx > 0 ? (x + 1 - p.x) : (p.x - x)) * tdx, tmy = t0 + (sy > 0 ? (y + 1 - p.y) : (p.y - y)) * tdy, tmz = t0 + (sz > 0 ? (z + 1 - p.z) : (p.z - z)) * tdz;
+  let t = t0;
+  for (let i = 0; i < 600; i++) {
+    if (!inB(x, y, z)) break;
+    const v = world.vox[vIdx(x, y, z)];
+    if (v !== AIR) return (tw < t && tw > t0) ? waterHit(o, d, tw) : { x, y, z, type: v };
+    if (tmx < tmy && tmx < tmz) { t = tmx; x += sx; tmx += tdx; } else if (tmy < tmz) { t = tmy; y += sy; tmy += tdy; } else { t = tmz; z += sz; tmz += tdz; }
+    if (t > t1) break;
+  }
+  return (tw >= t0 && tw <= t1) ? waterHit(o, d, tw) : null;
+}
+function waterHit(o, d, tw) { const p = o.clone().addScaledVector(d, tw); return { x: Math.floor(p.x), y: CONFIG.SEA, z: Math.floor(p.z), type: 'water' }; }
+
+renderer.domElement.addEventListener('pointermove', (e) => { mouseXY = [e.clientX, e.clientY]; mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); mouseDirty = true; });
+renderer.domElement.addEventListener('pointerleave', () => { hlGroup.visible = false; $('tip').style.display = 'none'; });
+function updateHover() {
+  if (!mouseDirty || !world.vox) return; mouseDirty = false;
+  ray.setFromCamera(mouse, camera); const hit = pickVoxel(ray.ray), tip = $('tip');
+  if (!hit) { hlGroup.visible = false; tip.style.display = 'none'; return; }
+  const ox = -world.SX / 2 + 0.5, oz = -world.SZ / 2 + 0.5;
+  hlGroup.visible = true; hlGroup.position.set(hit.x + ox, hit.y + 0.5, hit.z + oz);
+  const name = hit.type === 'water' ? '水' : BLOCKS[hit.type].name;
+  let extra = '';
+  if (world.prov) { const p = world.prov[hit.z * world.SX + hit.x]; extra = `<br/>行政区：${p >= 0 ? world.provNames[p] : '海域'}`; }
+  tip.innerHTML = `<b>${name}</b><br/>坐标：(${hit.x}, ${hit.y}, ${hit.z})<br/>海拔：${(hit.y - CONFIG.SEA).toLocaleString('zh-CN')} 格${extra}`;
+  tip.style.display = 'block';
+  tip.style.left = Math.min(mouseXY[0] + 16, innerWidth - 200) + 'px'; tip.style.top = Math.min(mouseXY[1] + 16, innerHeight - 110) + 'px';
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+
+/* =============================================================================
+ * ANIMATE — intro fly-in, water, clouds, day cycle, hover; paused when hidden
+ * ===========================================================================*/
+const timer = new THREE.Timer(); let rafId = 0, elapsed = 0;
+const intro = { t: 0, from: camera.position.clone(), to: new THREE.Vector3(...CONFIG.CAMERA.pos) };
+function frame(ts) {
+  rafId = requestAnimationFrame(frame);
+  timer.update(ts); const dt = Math.min(timer.getDelta(), 0.1); elapsed += dt;
+  if (intro.t < 1) { intro.t = Math.min(1, intro.t + dt / 2.8); const k = 1 - Math.pow(1 - intro.t, 3); camera.position.lerpVectors(intro.from, intro.to, k); }
+  if (playing) setTimeOfDay(timeOfDay + dt * 24 / CONFIG.DAY_SECONDS);
+  waterU.uTime.value = elapsed; updateClouds(elapsed);
+  if (THEME.voxelStyle.holo) blockMats.forEach(m => m && !m.userData.u.uGlow.value && (m.opacity = THEME.voxelStyle.opacity * (0.9 + 0.1 * Math.sin(elapsed * 7))));
+  controls.update(); updateHover();
+  composer.render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cancelAnimationFrame(rafId); rafId = 0; }
+  else if (!rafId) { timer.reset(); frame(); }
+});
+
+// boot
+applyTheme(CONFIG.THEME);
+const qs = new URLSearchParams(location.search);
+if (qs.get('theme') && THEMES[qs.get('theme')]) applyTheme(qs.get('theme'));
+if (qs.get('t')) setTimeOfDay(+qs.get('t'));
+setMode(qs.get('mode') === 'real' ? 'real' : 'proc').then(() => { if (!rafId) frame(); });
+</script>
+</body>
+</html>

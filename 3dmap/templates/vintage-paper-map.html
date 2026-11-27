@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ vintage-paper-map.html — 复古纸质 / 水墨 / 蓝图 / 暗夜金 地图 (Three.js, single file)
+================================================================================
+ PURPOSE
+   Storytelling map on a 3D sheet of paper: Eurasian landmass (world-atlas) + China
+   provinces (DataV) as embossed relief, procedural paper (noise, stains, fibres,
+   folds, torn edge), hatched "water-lining" coastlines, mountains/deserts/rivers
+   drawn as ink glyphs, compass rose, cartouche title, an animated dotted Silk Road
+   route (长安 → 罗马) with illustrated city markers, and a gentle parallax tilt.
+
+ HOW TO CUSTOMIZE
+   • CONFIG  — canvas resolution, paper size, geographic EXTENT, route duration, seed.
+   • THEME   — THEMES = vintage-paper / ink-wash / blueprint / dark-elegant (copied from
+               themes/themes.json) + template-local `paper{}` block: paper/ink/land/
+               water/route colors, waterLines ('rings'|'wash'), mountains ('glyph'|
+               'wash'|'outline'), title ('cartouche'|'seal'|'titleblock'|'gold'),
+               edge ('torn'|'straight'), stains, grid, mist, dust, relief.
+   • DATA    — CITIES (route stops, in order; icon = pagoda|stupa|tower|tent|dome|castle),
+               MOUNTAINS / DESERTS / RIVERS (lon/lat polylines), LABELS (seas/regions),
+               TITLE text. Change EXTENT to frame another region (Mercator fit).
+   • CAMERA  — CONFIG.TILT (radians from vertical); controls limits in SCENE.
+
+ KEY FUNCTIONS
+   drawPaper()/drawMap()/drawTitle() → 2D canvas layers composed into the paper texture
+   drawHeight()        → blurred land+mountain mask → displacementMap (emboss)
+   buildRoute()        → InstancedMesh dashes revealed over time + caravan head
+   buildMarkers()      → canvas-drawn illustrated sprites (pop in as route arrives)
+   applyTheme(key)     → redraws all canvases, recolors lights/materials/post-fx
+   GOTCHA: DataV polygons are CCW (RFC 7946). d3-geo's spherical geoPath would
+   invert them, so China rings are projected point-by-point (drawRings()).
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>丝绸之路 · 复古地图</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ma-shan-zheng@5.3.1/index.css" />
+<style>
+  :root { --bg:#1d130b; --fg:#3b2a1a; --panel:rgba(244,233,208,.55); --line:rgba(74,51,32,.25); --accent:#a8322d;
+    --font:'Ma Shan Zheng','STKaiti','KaiTi','Kaiti SC','Songti SC',serif; --ui:'PingFang SC','Microsoft YaHei',sans-serif; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--fg); font-family:var(--ui); }
+  canvas { display:block; }
+  .panel { position:absolute; background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    backdrop-filter:blur(12px) saturate(120%); -webkit-backdrop-filter:blur(12px) saturate(120%);
+    box-shadow:0 12px 40px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.18); }
+  #info { left:20px; top:20px; padding:14px 16px; width:286px; }
+  #info .brand { font-family:var(--font); font-size:26px; letter-spacing:4px; line-height:1.1; }
+  #info .brand small { display:block; font-family:var(--ui); font-size:11px; letter-spacing:2px; opacity:.7; margin-top:4px; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:6px; font-size:11px; border:1px solid var(--line); margin-left:4px; vertical-align:middle; }
+  #info .stats { display:flex; gap:14px; margin:12px 0 10px; font-size:12px; opacity:.95; }
+  #info .stats b { display:block; font-size:17px; color:var(--accent); font-variant-numeric:tabular-nums; }
+  #themes { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .tbtn { display:flex; align-items:center; gap:7px; padding:7px 9px; border-radius:9px; border:1px solid transparent; background:rgba(255,255,255,.12);
+    color:inherit; font:inherit; font-size:12.5px; cursor:pointer; transition:.2s; white-space:nowrap; }
+  .tbtn:hover { background:rgba(255,255,255,.26); }
+  .tbtn.on { border-color:var(--accent); background:rgba(255,255,255,.3); }
+  .tbtn i { width:16px; height:16px; border-radius:50%; flex:none; box-shadow:inset 0 0 0 2px rgba(0,0,0,.15); }
+  #legend { left:20px; bottom:20px; padding:12px 14px; font-size:12px; display:grid; gap:7px; }
+  #legend .lbl { font-size:11px; letter-spacing:2px; opacity:.7; }
+  #legend .it { display:flex; align-items:center; gap:9px; }
+  #legend svg { width:34px; height:16px; flex:none; }
+  #player { left:50%; bottom:20px; transform:translateX(-50%); padding:10px 16px; display:flex; align-items:center; gap:14px; font-size:13px; min-width:430px; }
+  #player button { border:1px solid var(--line); background:rgba(255,255,255,.18); color:inherit; font:inherit; padding:6px 12px; border-radius:8px; cursor:pointer; white-space:nowrap; }
+  #player button:hover { background:rgba(255,255,255,.32); }
+  #bar { flex:1; height:6px; border-radius:3px; background:rgba(0,0,0,.15); overflow:hidden; }
+  #bar i { display:block; height:100%; width:0; background:var(--accent); }
+  #now { font-family:var(--font); font-size:18px; min-width:96px; text-align:right; }
+  #tip { position:fixed; pointer-events:none; padding:10px 13px; font-size:12px; line-height:1.65; display:none; z-index:10; max-width:240px; }
+  #tip b { font-family:var(--font); font-size:20px; font-weight:normal; color:var(--accent); }
+  #loading { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px;
+    background:radial-gradient(circle at 50% 45%, #3a2516, #0c0703); color:#ecdcb5; font-size:14px; letter-spacing:3px; transition:opacity .6s; }
+  #loading .rose { width:64px; height:64px; border:2px solid #c9a45c; border-radius:50%; position:relative; animation:spin 3s linear infinite; }
+  #loading .rose::before { content:''; position:absolute; left:50%; top:4px; bottom:4px; width:10px; margin-left:-5px;
+    background:linear-gradient(#a8322d 50%, #ecdcb5 50%); clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #toast { position:fixed; top:20px; left:50%; transform:translateX(-50%); padding:10px 18px; display:none; z-index:30; font-size:13px; border-color:rgba(168,50,45,.6); }
+  @media (max-width: 900px) { #legend { display:none; } #player { min-width:0; width:92%; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm",
+  "topojson-client": "https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/+esm"
+} }
+</script>
+</head>
+<body>
+<div id="info" class="panel">
+  <div class="brand">丝路图志<small>VINTAGE MAP · 复古纸质地图 <span class="tag">示例路线</span></small></div>
+  <div class="stats">
+    <div><b id="stStops">13</b>驿站</div>
+    <div><b id="stKm">—</b>全程公里</div>
+    <div><b id="stPct">0%</b>行程</div>
+  </div>
+  <div id="themes"></div>
+</div>
+<div id="legend" class="panel"></div>
+<div id="player" class="panel">
+  <button id="replay">↻ 重绘路线</button>
+  <div id="bar"><i></i></div>
+  <span id="now">长安</span>
+</div>
+<div id="tip" class="panel"></div>
+<div id="toast" class="panel"></div>
+<div id="loading"><div class="rose"></div><div id="loadingText">正在展开古地图…</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { geoMercator, geoPath, geoGraticule } from 'd3-geo';
+import { feature } from 'topojson-client';
+
+/* =============================================================================
+ * CONFIG
+ * ===========================================================================*/
+const CONFIG = {
+  CW: 3200, CH: 1800,              // paper texture resolution (px)
+  PW: 160, PH: 90,                 // paper size (world units)
+  MARGIN: 96,                      // neat-line frame inset (px)
+  EXTENT: [[8, 6], [128, 58]],     // [lon,lat] SW / NE corners framed by the map
+  LAND_URL: 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-50m.json',
+  CHINA_URL: 'https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json',
+  ROUTE_SECONDS: 11, CARAVAN_SECONDS: 18,
+  TILT: 0.52,                      // camera angle from vertical
+  SEED: 1271,
+  THEME: 'vintage-paper',
+  TITLE: { main: '丝绸之路', sub: '长安 — 罗马 · 示例路线', vertical: '丝路山河图', seal: ['丝', '路', '之', '印'] },
+};
+const CAL = `"Ma Shan Zheng","STKaiti","KaiTi","Kaiti SC","Songti SC","SimSun",serif`;
+const SERIF = `"Songti SC","Noto Serif SC","SimSun","Times New Roman",serif`;
+const MONO = `"JetBrains Mono","Menlo","Consolas",monospace`;
+
+/* =============================================================================
+ * THEME  (copied from themes/themes.json; + template-local `paper` block)
+ * ===========================================================================*/
+const THEMES = {
+  'vintage-paper': {
+    label: '复古纸质', family: ['dataviz', 'stylized'], background: '#efe2c4', backgroundGradient: ['#f4e9d0', '#d9c49a'], fog: null,
+    land: { top: '#e6d3a8', side: '#b89a64', paperTexture: true, roughness: 1 }, water: '#c9d6c2',
+    border: { color: '#6b4a2b', glow: null, width: 1.4, dashed: false }, highlight: '#a8322d',
+    accent: ['#a8322d', '#2f5d62', '#6b4a2b', '#c58b2a'], ramp: ['#f1e4c3', '#dcc18e', '#c39a5a', '#9b6b38', '#6b4a2b'],
+    lights: { ambient: ['#fff4dc', 0.8], directional: ['#fff0cc', 0.6] }, postfx: { vignette: 0.45, sepia: 0.25, grain: 0.06 },
+    effects: ['compassRose', 'hatching'], font: { family: "'Ma Shan Zheng','IM Fell English',serif", color: '#4a3320' },
+    paper: { base: '#ecdcb3', mottle: '#b8935a', ink: '#4a3320', land: '#e3c995', water: '#b7c8ae', river: '#3f6670', route: '#a8322d',
+      stains: 1, grid: false, waterLines: 'rings', rings: 7, mountains: 'glyph', title: 'cartouche', edge: 'torn', dust: true, mist: false,
+      relief: 1, table: ['#4a2f1b', '#120a05'], wood: true, ui: { bg: '#1d130b', panel: 'rgba(244,233,208,.6)', fg: '#3b2a1a', line: 'rgba(74,51,32,.28)' } },
+  },
+  'ink-wash': {
+    label: '水墨国风', family: ['dataviz', 'stylized'], background: '#f2efe6', backgroundGradient: ['#f7f4ec', '#e4dfd2'],
+    fog: { color: '#f2efe6', near: 80, far: 260 }, land: { top: '#d9d4c7', side: '#4a4a4a', inkEdge: true, opacity: 0.95 }, water: '#dfe5e2',
+    border: { color: '#222222', glow: null, width: 1.8 }, highlight: '#b22c2c', accent: ['#b22c2c', '#222222', '#6b7f6a', '#c8a165'],
+    ramp: ['#ece8dd', '#bcb6a8', '#8a857a', '#55524b', '#222222'], lights: { ambient: ['#ffffff', 0.9], directional: ['#ffffff', 0.4] },
+    postfx: { vignette: 0.3, paperGrain: 0.08 }, effects: ['mist', 'sealStamp'], font: { family: "'Ma Shan Zheng','STKaiti',serif", color: '#222222' },
+    paper: { base: '#f3eee2', mottle: '#bdb4a0', ink: '#1e1e1e', land: '#e9e3d5', water: '#e6e9e4', river: '#4b4b4b', route: '#b22c2c',
+      stains: 0.35, grid: false, waterLines: 'wash', rings: 2, mountains: 'wash', title: 'seal', edge: 'torn', dust: false, mist: true,
+      relief: 0.7, table: ['#cfc7b6', '#8f8676'], wood: false, ui: { bg: '#b9b1a0', panel: 'rgba(250,247,240,.62)', fg: '#222', line: 'rgba(30,30,30,.2)' } },
+  },
+  'blueprint': {
+    label: '蓝图工程', family: ['dataviz', 'stylized'], background: '#0f3a6b', backgroundGradient: ['#14467f', '#0a2a50'], fog: null,
+    land: { top: '#0f3a6b', side: '#0c3260', opacity: 0.6, wireframe: false }, border: { color: '#e8f2ff', glow: null, width: 1.2, dashed: true },
+    highlight: '#ffd166', accent: ['#ffffff', '#ffd166', '#9ad1ff', '#ff8fa3'], ramp: ['#1a4f8a', '#2e6db0', '#5590d1', '#9ad1ff', '#e8f2ff'],
+    lights: { ambient: ['#ffffff', 0.9], directional: ['#ffffff', 0.3] }, postfx: {}, effects: ['gridFloor', 'dimensionLines'],
+    font: { family: "'JetBrains Mono','PingFang SC',monospace", color: '#e8f2ff' },
+    paper: { base: '#123f72', mottle: '#082546', ink: '#e8f2ff', land: '#1b5592', water: '#103a69', river: '#9ad1ff', route: '#ffd166',
+      stains: 0.12, grid: true, waterLines: 'rings', rings: 3, mountains: 'outline', title: 'titleblock', edge: 'straight', dust: false, mist: false,
+      relief: 0.35, table: ['#0b2440', '#030b16'], wood: false, ui: { bg: '#061426', panel: 'rgba(16,58,105,.55)', fg: '#e8f2ff', line: 'rgba(232,242,255,.25)' } },
+  },
+  'dark-elegant': {
+    label: '暗夜金', family: ['dataviz', 'geo', 'globe'], background: '#0d0d0f', backgroundGradient: ['#1a1a1f', '#050506'],
+    fog: { color: '#0d0d0f', near: 100, far: 450 }, land: { top: '#1c1c22', side: '#111115', opacity: 1, metalness: 0.4, roughness: 0.5 },
+    border: { color: '#c9a45c', glow: '#e8c27a', width: 1.2 }, highlight: '#ffd27a', accent: ['#e8c27a', '#ffffff', '#9b8458', '#d46a4c'],
+    ramp: ['#2b2418', '#5a4a2c', '#8f7444', '#c9a45c', '#f4dca2'], lights: { ambient: ['#ffffff', 0.3], directional: ['#ffe6b0', 1.1] },
+    postfx: { bloom: { strength: 0.6, radius: 0.3, threshold: 0.4 } }, effects: ['borderFlow'], font: { family: "'Noto Serif SC',serif", color: '#f1e3c2' },
+    paper: { base: '#18181c', mottle: '#000000', ink: '#c9a45c', land: '#24242b', water: '#141418', river: '#8f7444', route: '#ffd27a',
+      stains: 0.2, grid: false, waterLines: 'rings', rings: 4, mountains: 'glyph', title: 'gold', edge: 'straight', dust: true, mist: false,
+      relief: 0.8, table: ['#1c1c21', '#020202'], wood: false, ui: { bg: '#050506', panel: 'rgba(28,28,34,.6)', fg: '#f1e3c2', line: 'rgba(201,164,92,.3)' } },
+  },
+};
+
+/* =============================================================================
+ * DATA — route, physical features, labels (demo / illustrative, 示例数据)
+ * ===========================================================================*/
+const CITIES = [
+  { name: '长安', ll: [108.94, 34.34], icon: 'pagoda', capital: true, desc: '丝路起点，汉唐都城，西市胡商云集。' },
+  { name: '兰州', ll: [103.83, 36.06], icon: 'tower', desc: '金城，黄河渡口，河西走廊东端。' },
+  { name: '武威', ll: [102.64, 37.93], icon: 'tower', desc: '凉州，河西四郡之首，天马之乡。' },
+  { name: '张掖', ll: [100.45, 38.93], icon: 'tower', desc: '甘州，丝路重镇，隋炀帝万国博览会。' },
+  { name: '敦煌', ll: [94.66, 40.14], icon: 'stupa', desc: '莫高窟所在，出阳关、玉门关即入西域。' },
+  { name: '楼兰', ll: [89.92, 40.52], icon: 'tent', desc: '罗布泊畔古国，沙海中的绿洲驿站。' },
+  { name: '喀什', ll: [75.99, 39.47], icon: 'tent', desc: '古疏勒，南北两道在此交汇，翻越帕米尔。' },
+  { name: '撒马尔罕', ll: [66.96, 39.65], icon: 'dome', desc: '粟特人商都，"东方罗马"。' },
+  { name: '木鹿', ll: [61.83, 37.66], icon: 'tent', desc: '梅尔夫，呼罗珊的绿洲大城。' },
+  { name: '巴格达', ll: [44.36, 33.31], icon: 'dome', desc: '阿拔斯王朝都城，智慧宫所在。' },
+  { name: '安条克', ll: [36.16, 36.20], icon: 'castle', desc: '地中海东岸门户，商队货物在此装船。' },
+  { name: '君士坦丁堡', ll: [28.98, 41.01], icon: 'castle', desc: '拜占庭都城，扼守欧亚之间的海峡。' },
+  { name: '罗马', ll: [12.50, 41.90], icon: 'castle', capital: true, desc: '大秦，丝绸的终点与最大买家。' },
+];
+const MOUNTAINS = [
+  { name: '喜马拉雅', big: 1.25, pts: [[73, 35.5], [76, 33.5], [79, 31.5], [82, 29.8], [85, 28.4], [88, 27.9], [92, 27.6], [95, 28.6]] },
+  { name: '昆仑', big: 1.1, pts: [[76, 36.6], [80, 36.1], [85, 35.9], [90, 36.1], [95, 35.7], [99, 35.3]] },
+  { name: '天山', big: 1.05, pts: [[70, 41.4], [75, 41.6], [80, 42.2], [84, 43], [88, 43.3], [93, 43.1]] },
+  { name: '祁连', big: 0.9, pts: [[94, 39.1], [97, 38.6], [100, 38], [102.3, 37.4]] },
+  { name: '秦岭', big: 0.75, pts: [[104, 34], [107, 33.8], [110, 33.6], [112, 33.5]] },
+  { name: '帕米尔', big: 1.0, pts: [[68, 36], [70.5, 36.8], [73, 37.6], [74.5, 38.5]] },
+  { name: '扎格罗斯', big: 0.85, pts: [[45, 35.6], [47.5, 33.5], [50, 31], [53, 28.6], [56, 27.6]] },
+  { name: '高加索', big: 0.85, pts: [[39.5, 43.6], [42, 43.1], [45, 42.4], [48, 41.4]] },
+  { name: '阿尔卑斯', big: 0.85, pts: [[6.5, 44.8], [8, 46], [10.5, 46.5], [13, 47], [15.5, 47.3]] },
+  { name: '托罗斯', big: 0.7, pts: [[30, 37], [33, 36.9], [36.5, 37.8], [40, 38.5]] },
+  { name: '阿尔泰', big: 0.8, pts: [[84.5, 49.5], [88, 48.4], [92, 47.2], [96, 46.4]] },
+  { name: '横断', big: 0.8, pts: [[98.5, 31.5], [99, 28.5], [99.7, 25.5]] },
+  { name: '太行', big: 0.65, pts: [[114, 40.2], [113.6, 37.5], [113, 35.3]] },
+  { name: '大兴安岭', big: 0.65, pts: [[122, 51], [121.5, 47.5], [119.5, 43.5]] },
+  { name: '兴都库什', big: 0.9, pts: [[62, 34.6], [65, 35], [68, 35.4], [71, 36]] },
+];
+const DESERTS = [
+  { name: '塔克拉玛干', c: [83, 38.8], r: [6.5, 1.7] }, { name: '戈 壁', c: [104, 42.8], r: [8, 2.3] },
+  { name: '卡拉库姆', c: [59.5, 39.4], r: [4, 1.7] }, { name: '阿拉伯沙漠', c: [46, 23.5], r: [7, 3.6] },
+  { name: '撒哈拉', c: [20, 24.5], r: [11, 4] }, { name: '叙利亚沙漠', c: [40, 32], r: [3, 1.6] }, { name: '塔尔', c: [71.5, 27], r: [2.6, 1.6] },
+];
+const RIVERS = [
+  [[96, 35], [100, 36], [103.8, 36.1], [106, 37.5], [106.5, 39.5], [108, 40.7], [111, 40.3], [111, 37], [110.5, 34.6], [113.5, 34.8], [116, 35.9], [118.5, 37.7]],
+  [[91, 34], [97, 33], [99, 29], [100.2, 26.8], [102, 26.5], [104.6, 28.8], [106.5, 29.6], [108.5, 30.8], [111.3, 30.7], [112.9, 29.6], [114.3, 30.6], [117, 30.5], [118.8, 32], [121.5, 31.4]],
+  [[80, 32.5], [77, 34.5], [74.5, 35.5], [72, 33.5], [71, 30], [69, 26.5], [67.5, 24]],
+  [[79, 30.5], [80.3, 27.5], [83, 25.5], [86, 25.3], [88, 24.4], [90, 22.2]],
+  [[40.5, 38], [43, 36.5], [44.4, 33.3], [46, 31.8], [47.8, 30.4], [48.5, 29.9]],
+  [[38.5, 38.5], [38.2, 36], [40.5, 34.5], [43.5, 32.5], [46.3, 31]],
+  [[73, 37.3], [68, 37.2], [65.5, 38.5], [62, 40.5], [59.8, 42.5], [59.5, 43.5]],
+  [[72, 41], [69, 40.8], [68, 41.5], [66, 43.5], [62, 45.8], [61.5, 46]],
+  [[31, 22], [32.5, 25.5], [31.5, 28], [31.2, 30], [31, 31.5]],
+  [[49, 57], [48, 53], [45.5, 50], [44.5, 48.5], [47.5, 46.5]],
+  [[10, 48.5], [16.4, 48.2], [19, 47.5], [21, 44.8], [25, 43.7], [28.5, 45], [29.6, 45.2]],
+];
+const LABELS = [
+  { t: '地 中 海', ll: [18, 34.6], k: 'sea' }, { t: '里海', ll: [51, 42.2], k: 'sea' }, { t: '黑 海', ll: [34.5, 43.4], k: 'sea' },
+  { t: '阿 拉 伯 海', ll: [63, 16], k: 'sea' }, { t: '孟 加 拉 湾', ll: [89, 15], k: 'sea' }, { t: '东 海', ll: [125, 29], k: 'sea' },
+  { t: '南 海', ll: [114, 15], k: 'sea' }, { t: '黄海', ll: [123.3, 35.6], k: 'sea' }, { t: '波 斯 湾', ll: [51, 27.2], k: 'sea', s: 0.7 },
+  { t: '大 秦', ll: [21, 39.5], k: 'region' }, { t: '安 息', ll: [55, 33.3], k: 'region' }, { t: '大 宛', ll: [71, 42.3], k: 'region', s: 0.8 },
+  { t: '天 竺', ll: [78, 22.5], k: 'region' }, { t: '西 域', ll: [87, 45.2], k: 'region' }, { t: '中 原', ll: [113, 36.8], k: 'region' },
+  { t: '漠 北', ll: [103, 48.5], k: 'region' }, { t: '吐 蕃', ll: [88, 32.2], k: 'region' }, { t: '大 食', ll: [44, 27.5], k: 'region' },
+];
+
+const mulberry32 = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+let rand = mulberry32(CONFIG.SEED);
+
+let LAND = null, CHINA = null;   // GeoJSON once loaded
+const { CW, CH, PW, PH, MARGIN: M } = CONFIG;
+const proj = geoMercator().fitExtent([[M + 20, M + 20], [CW - M - 20, CH - M - 20]], { type: 'MultiPoint', coordinates: CONFIG.EXTENT });
+proj.clipExtent([[M, M], [CW - M, CH - M]]);
+const P = (ll) => proj(ll);
+const toWorld = ([px, py]) => new THREE.Vector3((px / CW - 0.5) * PW, 0, (py / CH - 0.5) * PH);
+
+async function loadData() {
+  const [land, china] = await Promise.allSettled([
+    fetch(CONFIG.LAND_URL).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+    fetch(CONFIG.CHINA_URL).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+  ]);
+  if (land.status === 'fulfilled') LAND = feature(land.value, land.value.objects.land);
+  if (china.status === 'fulfilled') CHINA = china.value;
+  const errs = [];
+  if (!LAND) errs.push('世界陆地 (world-atlas)');
+  if (!CHINA) errs.push('中国省界 (DataV)');
+  if (errs.length) toast(`部分地图数据加载失败：${errs.join('、')}。已用可用数据绘制，请检查网络或通过 http 服务打开。`);
+}
+
+/* =============================================================================
+ * 2D CANVAS LAYERS — paper, map, title (redrawn on theme change)
+ * ===========================================================================*/
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const mapCanvas = mk(CW, CH), heightCanvas = mk(CW / 4, CH / 4), bumpCanvas = mk(1024, 576), alphaCanvas = mk(1024, 576);
+const hexA = (hex, a) => { const c = new THREE.Color(hex); return `rgba(${c.r * 255 | 0},${c.g * 255 | 0},${c.b * 255 | 0},${a})`; };
+const isDark = (hex) => new THREE.Color(hex).getHSL({}).l < 0.35;
+
+function noiseTile(w, h, color, amp = 1) {   // random-alpha tile; drawn scaled up = smooth value noise
+  const c = mk(w, h), x = c.getContext('2d'), img = x.createImageData(w, h), col = new THREE.Color(color);
+  for (let i = 0; i < w * h; i++) { img.data[i * 4] = col.r * 255; img.data[i * 4 + 1] = col.g * 255; img.data[i * 4 + 2] = col.b * 255; img.data[i * 4 + 3] = rand() * 255 * amp; }
+  x.putImageData(img, 0, 0); return c;
+}
+const landPath = (ctx) => { const p = geoPath(proj, ctx); return () => { if (LAND) p(LAND); }; };
+function drawRings(ctx, geom) {               // planar ring drawing (DataV winding safe)
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+  for (const poly of polys) for (const ring of poly) ring.forEach((c, i) => { const [x, y] = P(c); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+}
+const chinaFeats = () => CHINA ? CHINA.features.filter(f => !String(f.properties.adcode).includes('JD')) : [];
+
+function drawPaper(ctx, pp) {
+  ctx.save();
+  ctx.fillStyle = pp.base; ctx.fillRect(0, 0, CW, CH);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  for (const [cell, a] of [[220, 0.32], [70, 0.22], [22, 0.14], [5, 0.12]]) {
+    ctx.globalAlpha = a; ctx.drawImage(noiseTile(Math.ceil(CW / cell) + 2, Math.ceil(CH / cell) + 2, pp.mottle), 0, 0, CW + cell * 2, CH + cell * 2);
+  }
+  ctx.globalAlpha = 1;
+  if (!isDark(pp.base)) { ctx.globalAlpha = 0.18; ctx.drawImage(noiseTile(400, 225, '#ffffff'), 0, 0, CW, CH); ctx.globalAlpha = 1; }
+  if (pp.grid) {                                   // blueprint grid
+    for (let x = 0; x <= CW; x += 40) { ctx.strokeStyle = hexA(pp.ink, x % 200 ? 0.07 : 0.16); ctx.lineWidth = x % 200 ? 1 : 1.6; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, CH); ctx.stroke(); }
+    for (let y = 0; y <= CH; y += 40) { ctx.strokeStyle = hexA(pp.ink, y % 200 ? 0.07 : 0.16); ctx.lineWidth = y % 200 ? 1 : 1.6; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(CW, y); ctx.stroke(); }
+  }
+  for (let i = 0; i < Math.round(10 * pp.stains); i++) {   // coffee rings & blotches
+    const x = rand() * CW, y = rand() * CH, r = 70 + rand() * 260, s = pp.stains;
+    let g = ctx.createRadialGradient(x, y, r * 0.55, x, y, r);
+    g.addColorStop(0, hexA(pp.mottle, 0)); g.addColorStop(0.8, hexA(pp.mottle, 0.07 * s)); g.addColorStop(0.95, hexA(pp.mottle, 0.22 * s)); g.addColorStop(1, hexA(pp.mottle, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    const bx = rand() * CW, by = rand() * CH, br = 40 + rand() * 180;
+    g = ctx.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, hexA(pp.mottle, 0.12 * s)); g.addColorStop(1, hexA(pp.mottle, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bx, by, br, 0, 7); ctx.fill();
+  }
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 2200; i++) {                 // paper fibres
+    const x = rand() * CW, y = rand() * CH, l = 6 + rand() * 26, a = rand() * Math.PI;
+    ctx.strokeStyle = hexA(rand() < 0.5 ? pp.mottle : pp.ink, 0.04 + rand() * 0.05); ctx.lineWidth = 0.6 + rand();
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + Math.cos(a + 0.6) * l * 0.5, y + Math.sin(a + 0.6) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke();
+  }
+  for (const [x0, y0, vert] of [[CW / 2, 0, true], [0, CH / 2, false], [CW / 4, 0, true], [CW * 0.75, 0, true]]) {  // folds
+    const g = vert ? ctx.createLinearGradient(x0 - 26, 0, x0 + 26, 0) : ctx.createLinearGradient(0, y0 - 26, 0, y0 + 26);
+    const a = vert && x0 !== CW / 2 ? 0.06 : 0.12;
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.48, `rgba(0,0,0,${a})`); g.addColorStop(0.52, `rgba(255,255,255,${a * 1.3})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; vert ? ctx.fillRect(x0 - 26, 0, 52, CH) : ctx.fillRect(0, y0 - 26, CW, 52);
+  }
+  const E = 190;                                    // aged / burnt edges
+  for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, E, 0, 0, 0, E, CH], [CW, 0, CW - E, 0, CW - E, 0, E, CH], [0, 0, 0, E, 0, 0, CW, E], [0, CH, 0, CH - E, 0, CH - E, CW, E]]) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, hexA(pp.mottle, 0.55 * Math.max(pp.stains, 0.4))); g.addColorStop(1, hexA(pp.mottle, 0));
+    ctx.fillStyle = g; ctx.fillRect(rx, ry, rw, rh);
+  }
+  ctx.restore();
+}
+
+function waterLines(ctx, pp) {
+  const c = mk(CW, CH), w = c.getContext('2d'), path = landPath(w); if (!LAND) return;
+  w.lineJoin = 'round';
+  if (pp.waterLines === 'wash') {
+    w.filter = 'blur(26px)'; w.strokeStyle = hexA(pp.ink, 0.32); w.lineWidth = 90; w.beginPath(); path(); w.stroke(); w.filter = 'none';
+  }
+  const N = pp.rings, sp = pp.waterLines === 'wash' ? 16 : 11;
+  for (let i = N; i >= 1; i--) {
+    const d = i * sp;
+    w.globalCompositeOperation = 'source-over'; w.strokeStyle = hexA(pp.ink, 0.62 * (1 - (i - 1) / (N + 0.5))); w.lineWidth = 2 * d;
+    w.beginPath(); path(); w.stroke();
+    w.globalCompositeOperation = 'destination-out'; w.lineWidth = 2 * d - 2.4; w.stroke();
+  }
+  w.globalCompositeOperation = 'destination-out'; w.beginPath(); path(); w.fill();
+  ctx.drawImage(c, 0, 0);
+}
+
+function mountainGlyph(ctx, x, y, h, pp, style) {
+  const w = h * 0.95;
+  if (style === 'wash') {
+    const g = ctx.createLinearGradient(0, y - h, 0, y + h * 0.3);
+    g.addColorStop(0, hexA(pp.ink, 0.62)); g.addColorStop(0.55, hexA(pp.ink, 0.22)); g.addColorStop(1, hexA(pp.ink, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - w * 1.3, y + h * 0.3);
+    ctx.bezierCurveTo(x - w * 0.6, y - h * 0.2, x - w * 0.25, y - h * 1.05, x, y - h); ctx.bezierCurveTo(x + w * 0.3, y - h * 0.9, x + w * 0.7, y - h * 0.1, x + w * 1.4, y + h * 0.3); ctx.fill();
+    return;
+  }
+  ctx.beginPath(); ctx.moveTo(x - w, y + 4); ctx.quadraticCurveTo(x - w * 0.35, y - h * 0.55, x, y - h); ctx.quadraticCurveTo(x + w * 0.4, y - h * 0.5, x + w, y + 4);
+  ctx.fillStyle = style === 'outline' ? pp.land : pp.base; ctx.globalAlpha = style === 'outline' ? 0.6 : 0.92; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = pp.ink; ctx.lineWidth = 2; ctx.stroke();
+  if (style === 'glyph') { ctx.lineWidth = 1.2; ctx.strokeStyle = hexA(pp.ink, 0.65);
+    for (let k = 1; k <= 4; k++) { const sx = x + w * k / 5.5, sy = y - h * (1 - k / 4.8) * 0.85; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - 5, y + 2); ctx.stroke(); } }
+  ctx.beginPath(); ctx.moveTo(x - 2, y - h + 6); ctx.lineTo(x - w * 0.18, y - h * 0.45); ctx.strokeStyle = hexA(pp.ink, 0.5); ctx.lineWidth = 1.2; ctx.stroke();
+}
+function resample(pts, step) {
+  const px = pts.map(P), out = [];
+  for (let i = 0; i < px.length - 1; i++) { const [a, b] = [px[i], px[i + 1]], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / step));
+    for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); }
+  out.push(px[px.length - 1]); return out;
+}
+function smoothLine(ctx, px) { ctx.moveTo(px[0][0], px[0][1]); for (let i = 1; i < px.length - 1; i++) { const mx = (px[i][0] + px[i + 1][0]) / 2, my = (px[i][1] + px[i + 1][1]) / 2; ctx.quadraticCurveTo(px[i][0], px[i][1], mx, my); } const l = px[px.length - 1]; ctx.lineTo(l[0], l[1]); }
+
+function drawMap(ctx, pp, th) {
+  const dark = isDark(pp.base), path = landPath(ctx);
+  ctx.save(); ctx.beginPath(); ctx.rect(M, M, CW - 2 * M, CH - 2 * M); ctx.clip();
+  // water tint
+  ctx.globalCompositeOperation = dark ? 'source-over' : 'multiply'; ctx.fillStyle = hexA(pp.water, dark ? 0.5 : 0.55); ctx.fillRect(M, M, CW - 2 * M, CH - 2 * M);
+  ctx.globalCompositeOperation = 'source-over';
+  // graticule
+  ctx.setLineDash([6, 9]); ctx.strokeStyle = hexA(pp.ink, 0.2); ctx.lineWidth = 1.2; ctx.beginPath(); geoPath(proj, ctx)(geoGraticule().step([10, 10])()); ctx.stroke(); ctx.setLineDash([]);
+  waterLines(ctx, pp);
+  if (LAND) {
+    // land fill with paper showing through + inner relief shading
+    ctx.globalCompositeOperation = dark ? 'source-over' : 'multiply'; ctx.fillStyle = hexA(pp.land, dark ? 0.9 : 0.75); ctx.beginPath(); path(); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.beginPath(); path(); ctx.clip();
+    if (!dark) { ctx.globalAlpha = 0.25; ctx.drawImage(noiseTile(160, 90, pp.mottle), 0, 0, CW, CH); ctx.globalAlpha = 1; }
+    ctx.filter = 'blur(16px)'; ctx.strokeStyle = hexA(pp.waterLines === 'wash' ? pp.ink : pp.mottle, pp.waterLines === 'wash' ? 0.18 : 0.45); ctx.lineWidth = 46; ctx.beginPath(); path(); ctx.stroke(); ctx.filter = 'none';
+    ctx.restore();
+  }
+  // China provinces (planar rings)
+  const cf = chinaFeats();
+  if (cf.length) {
+    ctx.beginPath(); cf.forEach(f => drawRings(ctx, f.geometry));
+    ctx.fillStyle = hexA(pp.route, dark ? 0.08 : 0.07); ctx.fill('evenodd');
+    ctx.strokeStyle = hexA(pp.route, 0.16); ctx.lineWidth = 10; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.setLineDash([5, 6]); ctx.strokeStyle = hexA(pp.ink, 0.42); ctx.lineWidth = 1.3; ctx.stroke(); ctx.setLineDash([]);
+  }
+  // rivers
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const r of RIVERS) { const px = r.map(P); ctx.strokeStyle = hexA(pp.river, 0.75); ctx.lineWidth = 2.6; ctx.beginPath(); smoothLine(ctx, px); ctx.stroke(); }
+  // coastline (pen + offset ghost)
+  if (LAND) {
+    ctx.strokeStyle = hexA(pp.ink, 0.92); ctx.lineWidth = pp.waterLines === 'wash' ? 3.4 : 2.4; ctx.beginPath(); path(); ctx.stroke();
+    ctx.save(); ctx.translate(1.6, 1.4); ctx.strokeStyle = hexA(pp.ink, 0.25); ctx.lineWidth = 1; ctx.beginPath(); path(); ctx.stroke(); ctx.restore();
+  }
+  // deserts (stipple)
+  for (const d of DESERTS) {
+    const [cx, cy] = P(d.c), rx = Math.abs(P([d.c[0] + d.r[0], d.c[1]])[0] - cx), ry = Math.abs(P([d.c[0], d.c[1] + d.r[1]])[1] - cy);
+    const n = Math.round(rx * ry * 0.022);
+    for (let i = 0; i < n; i++) { const a = rand() * Math.PI * 2, rr = Math.sqrt(rand()) * (0.6 + 0.4 * rand());
+      ctx.fillStyle = hexA(pp.ink, 0.25 + rand() * 0.35); ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rx * rr, cy + Math.sin(a) * ry * rr, 1 + rand() * 1.6, 0, 7); ctx.fill(); }
+    label(ctx, d.name, cx, cy + ry * 0.15, `italic 30px ${CAL}`, hexA(pp.ink, 0.7), '6px', pp);
+  }
+  // mountains (back to front)
+  const glyphs = [];
+  for (const m of MOUNTAINS) for (const [x, y] of resample(m.pts, pp.mountains === 'wash' ? 38 : 30)) glyphs.push([x + (rand() - 0.5) * 12, y + (rand() - 0.5) * 14, (20 + rand() * 18) * m.big]);
+  if (pp.mountains === 'wash') { ctx.globalCompositeOperation = 'multiply';
+    for (const m of MOUNTAINS) for (const [x, y] of resample(m.pts, 60)) { const r = 60 + rand() * 50, g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, hexA(pp.ink, 0.14)); g.addColorStop(1, hexA(pp.ink, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); }
+    ctx.globalCompositeOperation = 'source-over'; }
+  glyphs.sort((a, b) => a[1] - b[1]).forEach(([x, y, h]) => mountainGlyph(ctx, x, y, h, pp, pp.mountains));
+  // labels
+  for (const l of LABELS) { const [x, y] = P(l.ll), s = l.s || 1;
+    if (l.k === 'sea') label(ctx, l.t, x, y, `italic ${Math.round(40 * s)}px ${CAL}`, hexA(pp.river, 0.85), '10px', pp);
+    else label(ctx, l.t, x, y, `${Math.round(54 * s)}px ${CAL}`, hexA(pp.ink, 0.55), '16px', pp); }
+  ctx.restore();
+  drawFrame(ctx, pp);
+}
+
+function label(ctx, t, x, y, font, color, spacing, pp) {
+  ctx.save(); ctx.font = font; ctx.letterSpacing = spacing; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.strokeStyle = hexA(pp.base, 0.65); ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.strokeText(t, x, y);
+  ctx.fillStyle = color; ctx.fillText(t, x, y); ctx.restore();
+}
+
+function drawFrame(ctx, pp) {
+  ctx.save(); ctx.strokeStyle = pp.ink;
+  ctx.lineWidth = 5; ctx.strokeRect(M - 22, M - 22, CW - 2 * M + 44, CH - 2 * M + 44);
+  ctx.lineWidth = 1.6; ctx.strokeRect(M, M, CW - 2 * M, CH - 2 * M);
+  if (pp.title !== 'seal') {                       // degree scale bands
+    const [x0, y0] = P([CONFIG.EXTENT[0][0], CONFIG.EXTENT[1][1]]), step = P([CONFIG.EXTENT[0][0] + 5, 0])[0] - x0;
+    ctx.fillStyle = pp.ink;
+    for (let lon = CONFIG.EXTENT[0][0], k = 0; lon < CONFIG.EXTENT[1][0]; lon += 5, k++) { const x = P([lon, 30])[0];
+      if (k % 2 === 0) { ctx.fillRect(x, M - 14, step, 8); ctx.fillRect(x, CH - M + 6, step, 8); }
+      if (lon % 10 === 0) { ctx.font = `22px ${SERIF}`; ctx.textAlign = 'center'; ctx.fillText(`${lon}°E`, x, M - 34); } }
+    for (let lat = 10; lat <= 55; lat += 5) { const y = P([60, lat])[1], y2 = P([60, lat + 5])[1];
+      if ((lat / 5) % 2 === 0) { ctx.fillRect(M - 14, y2, 8, y - y2); ctx.fillRect(CW - M + 6, y2, 8, y - y2); }
+      if (lat % 10 === 0) { ctx.save(); ctx.translate(M - 38, y); ctx.rotate(-Math.PI / 2); ctx.font = `22px ${SERIF}`; ctx.textAlign = 'center'; ctx.fillText(`${lat}°N`, 0, 0); ctx.restore(); } }
+  }
+  // corner ornaments
+  for (const [cx, cy, sx, sy] of [[M - 22, M - 22, 1, 1], [CW - M + 22, M - 22, -1, 1], [M - 22, CH - M + 22, 1, -1], [CW - M + 22, CH - M + 22, -1, -1]]) {
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(sx, sy); ctx.lineWidth = 3; ctx.fillStyle = pp.base;
+    ctx.beginPath(); ctx.rect(-14, -14, 64, 64); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(36, 36); ctx.moveTo(36, 0); ctx.lineTo(0, 36); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.beginPath(); ctx.arc(18, 18, 10, 0, 7); ctx.fillStyle = pp.route; ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+
+function compass(ctx, cx, cy, R, pp) {
+  ctx.save(); ctx.translate(cx, cy);
+  ctx.strokeStyle = pp.ink; ctx.fillStyle = hexA(pp.base, 0.7);
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill(); ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, R * 0.88, 0, 7); ctx.lineWidth = 1.2; ctx.stroke();
+  for (let i = 0; i < 64; i++) { const a = i / 64 * Math.PI * 2, l = i % 8 === 0 ? 0.78 : i % 4 === 0 ? 0.82 : 0.85;
+    ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * l, Math.sin(a) * R * l); ctx.lineTo(Math.cos(a) * R * 0.88, Math.sin(a) * R * 0.88); ctx.lineWidth = i % 8 === 0 ? 2.4 : 1; ctx.stroke(); }
+  const point = (a, len, wid) => {   // two-tone star point
+    for (const side of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len); ctx.lineTo(Math.cos(a + side * Math.PI / 2) * wid, Math.sin(a + side * Math.PI / 2) * wid); ctx.closePath();
+      ctx.fillStyle = side < 0 ? pp.ink : pp.base; ctx.fill(); ctx.lineWidth = 1.4; ctx.stroke(); } };
+  for (let i = 0; i < 8; i++) point(Math.PI / 8 + i * Math.PI / 4, R * 0.5, R * 0.06);
+  for (let i = 0; i < 4; i++) point(Math.PI / 4 + i * Math.PI / 2, R * 0.62, R * 0.09);
+  for (let i = 0; i < 4; i++) point(-Math.PI / 2 + i * Math.PI / 2, R * 0.86, R * 0.12);
+  ctx.beginPath(); ctx.arc(0, 0, R * 0.07, 0, 7); ctx.fillStyle = pp.route; ctx.fill(); ctx.stroke();
+  ctx.fillStyle = pp.ink; ctx.font = `${R * 0.26}px ${CAL}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  [['北', 0, -1.14], ['东', 1.14, 0], ['南', 0, 1.14], ['西', -1.14, 0]].forEach(([t, x, y]) => ctx.fillText(t, x * R, y * R));
+  ctx.beginPath(); ctx.moveTo(0, -R * 1.34); ctx.lineTo(-R * 0.07, -R * 1.24); ctx.lineTo(R * 0.07, -R * 1.24); ctx.closePath(); ctx.fillStyle = pp.route; ctx.fill();
+  ctx.restore();
+}
+
+function scaleBar(ctx, x, y, pp) {
+  const pxPerDeg = P([101, 35])[0] - P([100, 35])[0], kmPerDeg = 111.32 * Math.cos(35 * Math.PI / 180), seg = 500 / kmPerDeg * pxPerDeg;
+  ctx.save(); ctx.strokeStyle = pp.ink; ctx.fillStyle = pp.ink; ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) { if (i % 2 === 0) ctx.fillRect(x + i * seg, y, seg, 12); ctx.strokeRect(x + i * seg, y, seg, 12); }
+  ctx.font = `24px ${SERIF}`; ctx.textAlign = 'center';
+  for (let i = 0; i <= 4; i++) ctx.fillText(`${(i * 500).toLocaleString('zh-CN')}`, x + i * seg, y - 12);
+  ctx.textAlign = 'left'; ctx.font = `30px ${CAL}`; ctx.fillText('里程（公里）· 约在北纬35°', x, y + 48); ctx.restore();
+}
+
+function seal(ctx, x, y, s, chars, color) {        // 印章: red square, white relief chars, rough texture
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-0.03);
+  ctx.fillStyle = color; const r = s * 0.08;
+  ctx.beginPath(); ctx.roundRect(0, 0, s, s, r); ctx.fill();
+  ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = '#000'; ctx.lineWidth = s * 0.035; ctx.beginPath(); ctx.roundRect(s * 0.06, s * 0.06, s * 0.88, s * 0.88, r * 0.6); ctx.stroke();
+  ctx.fillStyle = '#000'; ctx.font = `${s * 0.36}px ${CAL}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const pos = chars.length === 4 ? [[0.72, 0.3], [0.72, 0.72], [0.28, 0.3], [0.28, 0.72]] : [[0.5, 0.3], [0.5, 0.72]];  // read right column first
+  chars.forEach((c, i) => ctx.fillText(c, pos[i][0] * s, pos[i][1] * s));
+  for (let i = 0; i < 260; i++) { ctx.globalAlpha = 0.5 + rand() * 0.5; ctx.beginPath(); ctx.arc(rand() * s, rand() * s, rand() * s * 0.012, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
+function drawTitle(ctx, pp) {
+  const T = CONFIG.TITLE;
+  ctx.save();
+  if (pp.title === 'cartouche') {
+    const w = 760, h = 300, x = CW - M - w - 70, y = M + 70;
+    ctx.shadowColor = 'rgba(40,20,0,.35)'; ctx.shadowBlur = 30; ctx.shadowOffsetY = 8;
+    ctx.fillStyle = pp.base; ctx.beginPath(); ctx.roundRect(x, y, w, h, 22); ctx.fill(); ctx.shadowColor = 'transparent';
+    for (const sx of [x - 34, x + w + 34]) {        // rolled scroll ends
+      const g = ctx.createLinearGradient(sx - 30, 0, sx + 30, 0); g.addColorStop(0, hexA(pp.mottle, 0.9)); g.addColorStop(0.5, pp.base); g.addColorStop(1, hexA(pp.mottle, 0.9));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(sx - 30, y - 24, 60, h + 48, 30); ctx.fill(); ctx.strokeStyle = pp.ink; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(sx, y - 6, 18, 10, 0, 0, 7); ctx.ellipse(sx, y + h + 6, 18, 10, 0, 0, 7); ctx.stroke(); }
+    ctx.strokeStyle = pp.ink; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(x + 14, y + 14, w - 28, h - 28, 14); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x + 26, y + 26, w - 52, h - 52, 10); ctx.stroke();
+    for (const [cx, cy, sx, sy] of [[x + 26, y + 26, 1, 1], [x + w - 26, y + 26, -1, 1], [x + 26, y + h - 26, 1, -1], [x + w - 26, y + h - 26, -1, -1]]) {
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(sx, sy); ctx.beginPath(); ctx.moveTo(0, 46); ctx.bezierCurveTo(0, 10, 10, 0, 46, 0);
+      ctx.moveTo(10, 40); ctx.bezierCurveTo(14, 24, 24, 14, 40, 10); ctx.arc(22, 22, 6, 0, 7); ctx.lineWidth = 2; ctx.stroke(); ctx.restore(); }
+    ctx.fillStyle = pp.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `118px ${CAL}`; ctx.letterSpacing = '28px'; ctx.fillText(T.main, x + w / 2 + 14, y + h * 0.43);
+    ctx.letterSpacing = '6px'; ctx.font = `30px ${SERIF}`; ctx.fillText('SERICA  ·  VIA  SERICA', x + w / 2, y + h * 0.72);
+    ctx.font = `30px ${CAL}`; ctx.fillStyle = pp.route; ctx.fillText(T.sub, x + w / 2, y + h * 0.86);
+    compass(ctx, CW - M - 300, CH - M - 300, 190, pp);
+    scaleBar(ctx, M + 80, CH - M - 110, pp);
+  } else if (pp.title === 'seal') {
+    const x = CW - M - 210;
+    ctx.fillStyle = pp.ink; ctx.font = `150px ${CAL}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    [...T.vertical].forEach((c, i) => ctx.fillText(c, x, M + 90 + i * 160));
+    ctx.font = `40px ${CAL}`; ctx.fillStyle = hexA(pp.ink, 0.7);
+    ['长安西去三万里', '驼铃声里过流沙'].forEach((line, k) => [...line].forEach((c, i) => ctx.fillText(c, x - 140 - k * 56, M + 120 + i * 50)));
+    seal(ctx, x - 80, M + 90 + T.vertical.length * 160 + 20, 170, T.seal, '#b22c2c');
+    seal(ctx, M + 90, CH - M - 210, 120, ['示', '例'], 'rgba(178,44,44,.85)');
+  } else if (pp.title === 'titleblock') {
+    const w = 820, h = 250, x = CW - M - w - 40, y = CH - M - h - 40;
+    ctx.fillStyle = hexA(pp.base, 0.85); ctx.fillRect(x, y, w, h); ctx.strokeStyle = pp.ink; ctx.lineWidth = 3; ctx.strokeRect(x, y, w, h);
+    ctx.lineWidth = 1.4; const rows = [['图名', '丝绸之路路线示意图'], ['比例', '1 : 30,000,000 · 墨卡托'], ['图号', 'SR-01 · 第 1 张 共 1 张'], ['数据', '示例路线 · world-atlas · DataV']];
+    rows.forEach((r, i) => { const ry = y + i * h / 4; if (i) { ctx.beginPath(); ctx.moveTo(x, ry); ctx.lineTo(x + w, ry); ctx.stroke(); }
+      ctx.fillStyle = pp.ink; ctx.font = `30px ${MONO}`; ctx.textBaseline = 'middle'; ctx.fillText(r[0], x + 24, ry + h / 8); ctx.font = `32px ${SERIF}`; ctx.fillText(r[1], x + 170, ry + h / 8); });
+    ctx.beginPath(); ctx.moveTo(x + 150, y); ctx.lineTo(x + 150, y + h); ctx.stroke();
+    const nx = CW - M - 160, ny = M + 160;            // north arrow
+    ctx.beginPath(); ctx.arc(nx, ny, 70, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(nx, ny - 95); ctx.lineTo(nx - 26, ny + 40); ctx.lineTo(nx, ny + 18); ctx.lineTo(nx + 26, ny + 40); ctx.closePath();
+    ctx.fillStyle = pp.ink; ctx.fill(); ctx.font = `bold 40px ${MONO}`; ctx.textAlign = 'center'; ctx.fillText('N', nx, ny - 120);
+    const [ax] = P([12.5, 50]), [bx] = P([108.94, 50]), dy = M + 60;   // dimension line 罗马 ↔ 长安
+    ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(ax, dy); ctx.lineTo(bx, dy); ctx.moveTo(ax, dy - 18); ctx.lineTo(ax, dy + 18); ctx.moveTo(bx, dy - 18); ctx.lineTo(bx, dy + 18); ctx.stroke();
+    for (const [px, d] of [[ax, 1], [bx, -1]]) { ctx.beginPath(); ctx.moveTo(px, dy); ctx.lineTo(px + 22 * d, dy - 8); ctx.lineTo(px + 22 * d, dy + 8); ctx.closePath(); ctx.fill(); }
+    ctx.font = `28px ${MONO}`; ctx.fillStyle = pp.ink; const lbl = `Δλ = 96.4°  ≈ 8,000 km`; const tw = ctx.measureText(lbl).width + 30;
+    ctx.fillStyle = pp.base; ctx.fillRect((ax + bx) / 2 - tw / 2, dy - 20, tw, 40); ctx.fillStyle = pp.ink; ctx.fillText(lbl, (ax + bx) / 2, dy);
+    scaleBar(ctx, M + 80, CH - M - 110, pp);
+  } else if (pp.title === 'gold') {
+    const w = 820, h = 270, x = CW - M - w - 60, y = M + 60;
+    ctx.fillStyle = hexA(pp.base, 0.92); ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = pp.ink; ctx.lineWidth = 2; ctx.strokeRect(x + 12, y + 12, w - 24, h - 24); ctx.lineWidth = 1; ctx.strokeRect(x + 22, y + 22, w - 44, h - 44);
+    ctx.fillStyle = pp.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `104px ${SERIF}`; ctx.letterSpacing = '36px'; ctx.fillText(T.main, x + w / 2 + 18, y + h * 0.42);
+    ctx.letterSpacing = '10px'; ctx.font = `26px ${SERIF}`; ctx.fillText('THE SILK ROAD · 示例路线', x + w / 2, y + h * 0.74);
+    ctx.beginPath(); ctx.moveTo(x + 120, y + h * 0.6); ctx.lineTo(x + w - 120, y + h * 0.6); ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + w / 2, y + h * 0.6 - 9); ctx.lineTo(x + w / 2 + 9, y + h * 0.6); ctx.lineTo(x + w / 2, y + h * 0.6 + 9); ctx.lineTo(x + w / 2 - 9, y + h * 0.6); ctx.closePath(); ctx.fill();
+    compass(ctx, CW - M - 300, CH - M - 300, 180, pp);
+    scaleBar(ctx, M + 80, CH - M - 110, pp);
+  }
+  ctx.restore();
+}
+
+function drawHeight(pp) {
+  const c = heightCanvas, x = c.getContext('2d'), k = c.width / CW;
+  x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+  x.setTransform(k, 0, 0, k, 0, 0); x.filter = 'blur(10px)';
+  if (LAND) { x.fillStyle = 'rgba(255,255,255,.5)'; x.beginPath(); geoPath(proj, x)(LAND); x.fill(); }
+  x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineCap = 'round'; x.lineJoin = 'round';
+  for (const m of MOUNTAINS) { x.lineWidth = 70 * m.big; x.beginPath(); smoothLine(x, m.pts.map(P)); x.stroke(); }
+  x.filter = 'none'; x.setTransform(1, 0, 0, 1, 0, 0);
+  const E = 18;                                   // slight paper curl at edges
+  for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, E, 0, 0, 0, E, c.height], [c.width, 0, c.width - E, 0, c.width - E, 0, E, c.height], [0, 0, 0, E, 0, 0, c.width, E], [0, c.height, 0, c.height - E, 0, c.height - E, c.width, E]]) {
+    const g = x.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(rx, ry, rw, rh); }
+  // bump (paper tooth) + alpha (torn / straight edge)
+  const b = bumpCanvas.getContext('2d'); b.fillStyle = '#808080'; b.fillRect(0, 0, 1024, 576);
+  for (const [cell, a] of [[40, 0.35], [8, 0.35], [2, 0.4]]) { b.globalAlpha = a; b.drawImage(noiseTile(Math.ceil(1024 / cell) + 1, Math.ceil(576 / cell) + 1, rand() < 2 ? '#000' : '#fff'), 0, 0, 1024 + cell, 576 + cell); }
+  b.globalAlpha = 1;
+  const a = alphaCanvas.getContext('2d'); a.fillStyle = '#000'; a.fillRect(0, 0, 1024, 576); a.fillStyle = '#fff'; a.beginPath();
+  const torn = pp.edge === 'torn', j = () => torn ? 3 + rand() * 7 + (rand() < 0.04 ? rand() * 10 : 0) : 2;
+  for (let x0 = 0; x0 <= 1024; x0 += 5) a.lineTo(x0, j());
+  for (let y0 = 0; y0 <= 576; y0 += 5) a.lineTo(1024 - j(), y0);
+  for (let x0 = 1024; x0 >= 0; x0 -= 5) a.lineTo(x0, 576 - j());
+  for (let y0 = 576; y0 >= 0; y0 -= 5) a.lineTo(j(), y0);
+  a.closePath(); a.fill();
+}
+
+function redrawAll(th) {
+  const pp = th.paper; rand = mulberry32(CONFIG.SEED);
+  const ctx = mapCanvas.getContext('2d');
+  drawPaper(ctx, pp); drawMap(ctx, pp, th); drawTitle(ctx, pp); drawHeight(pp);
+  [mapTex, heightTex, bumpTex, alphaTex].forEach(t => t.needsUpdate = true);
+}
+
+/* =============================================================================
+ * SCENE — renderer, camera, controls, lights, table, paper, post-fx
+ * ===========================================================================*/
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.NoToneMapping;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 1, 2000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.07;
+controls.minPolarAngle = 0.12; controls.maxPolarAngle = 0.95; controls.minAzimuthAngle = -0.45; controls.maxAzimuthAngle = 0.45;
+controls.minDistance = 50; controls.maxDistance = 260; controls.screenSpacePanning = false;
+function fitCamera() {
+  const f = THREE.MathUtils.degToRad(camera.fov) / 2, a = camera.aspect;
+  const d = Math.max((PH * 0.55) / Math.tan(f), (PW * 0.55) / (Math.tan(f) * a)) * 1.04;
+  camera.position.set(0, Math.cos(CONFIG.TILT) * d, Math.sin(CONFIG.TILT) * d + 4); controls.target.set(0, 0, 4); controls.update();
+}
+camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); fitCamera();
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x886644, 0.6);
+const key = new THREE.DirectionalLight(0xffffff, 0.65); key.position.set(-80, 70, -40);
+scene.add(hemi, key);
+
+const mapTex = new THREE.CanvasTexture(mapCanvas), heightTex = new THREE.CanvasTexture(heightCanvas), bumpTex = new THREE.CanvasTexture(bumpCanvas), alphaTex = new THREE.CanvasTexture(alphaCanvas);
+mapTex.colorSpace = THREE.SRGBColorSpace; mapTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+bumpTex.wrapS = bumpTex.wrapT = THREE.RepeatWrapping; bumpTex.repeat.set(3, 3);
+
+const world = new THREE.Group(); scene.add(world);           // everything that tilts with parallax
+const paperMat = new THREE.MeshStandardMaterial({ map: mapTex, displacementMap: heightTex, displacementScale: 1.6, bumpMap: bumpTex, bumpScale: 1.2,
+  alphaMap: alphaTex, alphaTest: 0.5, roughness: 0.95, metalness: 0 });
+const paper = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH, 400, 225).rotateX(-Math.PI / 2), paperMat);
+world.add(paper);
+
+const shadowCanvas = mk(512, 300); { const s = shadowCanvas.getContext('2d'); s.filter = 'blur(16px)'; s.fillStyle = 'rgba(0,0,0,.75)'; s.fillRect(40, 40, 432, 220); }
+const paperShadow = new THREE.Mesh(new THREE.PlaneGeometry(PW * 1.2, PH * 1.35).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shadowCanvas), transparent: true, depthWrite: false }));
+paperShadow.position.set(1.5, -0.6, 2.5); world.add(paperShadow);
+
+const tableCanvas = mk(1024, 1024), tableTex = new THREE.CanvasTexture(tableCanvas); tableTex.colorSpace = THREE.SRGBColorSpace;
+const table = new THREE.Mesh(new THREE.PlaneGeometry(700, 500).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tableTex, roughness: 0.85 }));
+table.position.y = -0.8; world.add(table);
+function drawTable(pp) {
+  const t = tableCanvas.getContext('2d'), g = t.createRadialGradient(512, 512, 40, 512, 512, 700);
+  g.addColorStop(0, pp.table[0]); g.addColorStop(1, pp.table[1]); t.fillStyle = g; t.fillRect(0, 0, 1024, 1024);
+  if (pp.wood) for (let i = 0; i < 260; i++) { const y = rand() * 1024; t.strokeStyle = `rgba(${rand() < 0.5 ? '0,0,0' : '255,220,170'},${0.03 + rand() * 0.05})`; t.lineWidth = 1 + rand() * 3;
+    t.beginPath(); t.moveTo(0, y); for (let x = 0; x <= 1024; x += 32) t.lineTo(x, y + Math.sin(x * 0.01 + i) * 6 + Math.sin(x * 0.043 + i * 3) * 2); t.stroke(); }
+  if (pp.grid) for (let k = 0; k <= 1024; k += 32) { t.strokeStyle = 'rgba(232,242,255,.05)'; t.beginPath(); t.moveTo(k, 0); t.lineTo(k, 1024); t.moveTo(0, k); t.lineTo(1024, k); t.stroke(); }
+  tableTex.needsUpdate = true;
+}
+
+// Post: bloom (dark-elegant) → output → vintage film (sepia / vignette / grain)
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.3, 0.4); composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const film = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uSepia: { value: 0 }, uVignette: { value: 0 }, uGrain: { value: 0 }, uTime: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSepia, uVignette, uGrain, uTime; varying vec2 vUv;
+    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+    void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 col = c.rgb;
+      vec3 sep = vec3(dot(col, vec3(.393,.769,.189)), dot(col, vec3(.349,.686,.168)), dot(col, vec3(.272,.534,.131)));
+      col = mix(col, min(sep, 1.0), uSepia);
+      float d = distance(vUv, vec2(0.5)); col *= 1.0 - uVignette * smoothstep(0.32, 0.9, d);
+      col += (h(vUv * 1000.0 + fract(uTime) * 37.0) - 0.5) * uGrain;
+      gl_FragColor = vec4(col, c.a); }`,
+});
+composer.addPass(film);
+
+/* =============================================================================
+ * LAYERS — route dashes, caravan head, illustrated markers, mist, dust
+ * ===========================================================================*/
+const ROUTE_Y = 1.75;
+const routePts = CITIES.map(c => toWorld(P(c.ll)).setY(ROUTE_Y));
+const curve = new THREE.CatmullRomCurve3(routePts, false, 'centripetal');
+const routeLen = curve.getLength(), DASH = 1.3, nDash = Math.floor(routeLen / DASH);
+const dashMat = new THREE.MeshBasicMaterial({ color: 0xa8322d, transparent: true, opacity: 0.95, depthWrite: false });
+const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.78, 0.3).rotateX(-Math.PI / 2), dashMat, nDash);
+{ const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < nDash; i++) { const u = (i + 0.5) / nDash, p = curve.getPointAt(u), t = curve.getTangentAt(u);
+    q.setFromAxisAngle(Y, -Math.atan2(t.z, t.x)); dashes.setMatrixAt(i, m.compose(p, q, s)); } }
+dashes.count = 0; dashes.frustumCulled = false; dashes.renderOrder = 3; world.add(dashes);
+// arc-length position of each city along the route (for pop-in timing)
+const cityU = (() => { const S = 1500, pts = curve.getSpacedPoints(S); return routePts.map(rp => { let best = 0, bd = 1e9; pts.forEach((p, i) => { const d = p.distanceToSquared(rp); if (d < bd) { bd = d; best = i; } }); return best / S; }); })();
+
+function spriteFrom(canvas) { const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false })); }
+const headCanvas = mk(160, 160), head = spriteFrom(headCanvas); head.scale.set(5.5, 5.5, 1); head.renderOrder = 6; world.add(head);
+function drawHead(pp) {
+  const c = headCanvas.getContext('2d'); c.clearRect(0, 0, 160, 160);
+  const g = c.createRadialGradient(80, 80, 0, 80, 80, 78); g.addColorStop(0, hexA(pp.route, 0.55)); g.addColorStop(1, hexA(pp.route, 0)); c.fillStyle = g; c.fillRect(0, 0, 160, 160);
+  c.font = '84px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('🐫', 80, 84);
+  head.material.map.needsUpdate = true;
+}
+
+// Illustrated city markers (icon + calligraphy label on one canvas)
+const markers = CITIES.map((c, i) => {
+  const cv = mk(256, 320), s = spriteFrom(cv), p = toWorld(P(c.ll));
+  s.center.set(0.5, 0.12); s.position.set(p.x, ROUTE_Y - 0.2, p.z); s.scale.set(0.001, 0.001, 1); s.renderOrder = 5;
+  s.userData = { city: c, index: i, cv, base: c.capital ? 9.6 : 8, shown: 0 };
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.85, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xa8322d, transparent: true, opacity: 0, depthWrite: false }));
+  ring.position.set(p.x, ROUTE_Y - 0.1, p.z); ring.renderOrder = 4; world.add(s, ring); s.userData.ring = ring;
+  return s;
+});
+function drawIcon(ctx, type, pp, capital) {
+  const ink = pp.ink, fill = pp.base; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.strokeStyle = ink; ctx.fillStyle = fill;
+  const S = (f) => { ctx.fill(); ctx.stroke(); if (f) f(); };
+  ctx.save(); ctx.translate(128, 0);
+  ctx.beginPath(); ctx.ellipse(0, 196, 70, 14, 0, 0, 7); ctx.fillStyle = hexA(ink, 0.18); ctx.fill(); ctx.fillStyle = fill;
+  if (type === 'pagoda') {
+    for (let k = 0; k < 3; k++) { const y = 70 + k * 40, w = 40 + k * 14;
+      ctx.beginPath(); ctx.rect(-w * 0.55, y, w * 1.1, 40); S();
+      ctx.beginPath(); ctx.moveTo(-w - 14, y + 6); ctx.quadraticCurveTo(-w * 0.4, y - 4, 0, y - 22); ctx.quadraticCurveTo(w * 0.4, y - 4, w + 14, y + 6); ctx.quadraticCurveTo(0, y, -w - 14, y + 6); S(); }
+    ctx.beginPath(); ctx.moveTo(0, 48); ctx.lineTo(0, 20); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 18, 6, 0, 7); S();
+    ctx.beginPath(); ctx.rect(-12, 160, 24, 30); ctx.fillStyle = ink; ctx.fill();
+  } else if (type === 'stupa') {
+    ctx.beginPath(); ctx.rect(-60, 160, 120, 30); S(); ctx.beginPath(); ctx.arc(0, 160, 50, Math.PI, 0); S();
+    ctx.beginPath(); ctx.rect(-18, 84, 36, 26); S(); ctx.beginPath(); ctx.moveTo(-8, 84); ctx.lineTo(0, 30); ctx.lineTo(8, 84); S();
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(-6 + k * 1.5, 70 - k * 10); ctx.lineTo(6 - k * 1.5, 70 - k * 10); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(0, 150, 12, Math.PI, 0); ctx.lineTo(12, 160); ctx.lineTo(-12, 160); ctx.fillStyle = ink; ctx.fill();
+  } else if (type === 'tower') {
+    ctx.beginPath(); ctx.moveTo(-42, 190); ctx.lineTo(-28, 80); ctx.lineTo(28, 80); ctx.lineTo(42, 190); ctx.closePath(); S();
+    ctx.beginPath(); ctx.rect(-36, 64, 72, 18); S(); for (let k = -30; k <= 18; k += 16) { ctx.beginPath(); ctx.rect(k, 52, 10, 12); S(); }
+    ctx.beginPath(); ctx.moveTo(0, 52); ctx.lineTo(0, 10); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, 12); ctx.lineTo(38, 22); ctx.lineTo(0, 32); ctx.fillStyle = pp.route; ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 3; for (let y = 105; y < 185; y += 20) { ctx.beginPath(); ctx.moveTo(-30, y); ctx.lineTo(30, y); ctx.stroke(); }
+  } else if (type === 'tent') {
+    ctx.beginPath(); ctx.moveTo(-70, 190); ctx.lineTo(-62, 130); ctx.quadraticCurveTo(0, 50, 62, 130); ctx.lineTo(70, 190); ctx.closePath(); S();
+    ctx.beginPath(); ctx.moveTo(-62, 130); ctx.quadraticCurveTo(0, 112, 62, 130); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-16, 190); ctx.lineTo(-16, 150); ctx.quadraticCurveTo(0, 138, 16, 150); ctx.lineTo(16, 190); ctx.fillStyle = ink; ctx.fill();
+    ctx.lineWidth = 3; for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(k * 24, 80 + Math.abs(k) * 14); ctx.lineTo(k * 30, 128); ctx.stroke(); }
+  } else if (type === 'dome') {
+    ctx.beginPath(); ctx.rect(-56, 120, 112, 70); S(); ctx.beginPath(); ctx.moveTo(-50, 120); ctx.bezierCurveTo(-56, 60, -10, 50, 0, 30); ctx.bezierCurveTo(10, 50, 56, 60, 50, 120); ctx.closePath(); S();
+    ctx.beginPath(); ctx.rect(66, 70, 18, 120); S(); ctx.beginPath(); ctx.moveTo(62, 72); ctx.lineTo(75, 44); ctx.lineTo(88, 72); S();
+    ctx.beginPath(); ctx.arc(0, 160, 16, Math.PI, 0); ctx.lineTo(16, 190); ctx.lineTo(-16, 190); ctx.fillStyle = ink; ctx.fill();
+    ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, 30); ctx.lineTo(0, 16); ctx.stroke();
+  } else {   // castle
+    for (const [x0, w, y0] of [[-70, 36, 70], [34, 36, 70], [-34, 68, 110]]) { ctx.beginPath(); ctx.rect(x0, y0, w, 190 - y0); S();
+      for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.rect(x0 + k * w / 3 + 2, y0 - 14, w / 3 - 6, 14); S(); } }
+    ctx.beginPath(); ctx.arc(0, 168, 16, Math.PI, 0); ctx.lineTo(16, 190); ctx.lineTo(-16, 190); ctx.fillStyle = ink; ctx.fill();
+    ctx.fillStyle = ink; ctx.fillRect(-56, 100, 8, 16); ctx.fillRect(48, 100, 8, 16);
+    ctx.beginPath(); ctx.moveTo(-52, 56); ctx.lineTo(-52, 22); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-52, 24); ctx.lineTo(-20, 32); ctx.lineTo(-52, 40); ctx.fillStyle = pp.route; ctx.fill(); ctx.stroke();
+  }
+  if (capital) { ctx.beginPath(); ctx.arc(64, 40, 14, 0, 7); ctx.fillStyle = pp.route; ctx.fill(); ctx.lineWidth = 3; ctx.stroke(); }
+  ctx.restore();
+}
+function drawMarkers(pp) {
+  for (const s of markers) { const { cv, city } = s.userData, c = cv.getContext('2d'); c.clearRect(0, 0, 256, 320);
+    drawIcon(c, city.icon, pp, city.capital);
+    c.font = `${city.name.length > 3 ? 46 : 56}px ${CAL}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.lineWidth = 12; c.lineJoin = 'round'; c.strokeStyle = hexA(pp.base, 0.9); c.strokeText(city.name, 128, 262); c.fillStyle = pp.ink; c.fillText(city.name, 128, 262);
+    s.material.map.needsUpdate = true; s.userData.ring.material.color.set(pp.route); }
+}
+
+// Mist (ink-wash) and dust motes (vintage / dark-elegant)
+const mistCanvas = mk(512, 256); { const m = mistCanvas.getContext('2d'), r = mulberry32(9); m.filter = 'blur(14px)';
+  for (let i = 0; i < 18; i++) { const x = 110 + r() * 292, y = 76 + r() * 104, rr = 26 + r() * 44, g = m.createRadialGradient(x, y, 0, x, y, rr);
+    g.addColorStop(0, 'rgba(246,243,235,.28)'); g.addColorStop(1, 'rgba(246,243,235,0)'); m.fillStyle = g; m.beginPath(); m.arc(x, y, rr, 0, 7); m.fill(); }
+  m.filter = 'none'; m.globalCompositeOperation = 'destination-in';
+  m.save(); m.translate(256, 128); m.scale(256, 128);
+  const mask = m.createRadialGradient(0, 0, 0.15, 0, 0, 0.95); mask.addColorStop(0, 'rgba(255,255,255,1)'); mask.addColorStop(0.65, 'rgba(255,255,255,0.65)'); mask.addColorStop(1, 'rgba(255,255,255,0)');
+  m.fillStyle = mask; m.beginPath(); m.arc(0, 0, 1, 0, 7); m.fill(); m.restore(); m.globalCompositeOperation = 'source-over'; }
+const mistTex = new THREE.CanvasTexture(mistCanvas), mists = [];
+for (let i = 0; i < 6; i++) { const r = mulberry32(100 + i), m = new THREE.Mesh(new THREE.PlaneGeometry(54 + r() * 34, 20 + r() * 10).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ map: mistTex, transparent: true, opacity: 0.28, depthWrite: false }));
+  const side = i % 2 === 0 ? -1 : 1;
+  m.position.set((r() - 0.5) * PW * 0.9, 3.5 + r() * 4, side * (16 + r() * 20)); m.userData.speed = 0.5 + r() * 0.7; m.renderOrder = 8; mists.push(m); world.add(m); }
+const dust = (() => { const N = 260, g = new THREE.BufferGeometry(), p = new Float32Array(N * 3), r = mulberry32(3);
+  for (let i = 0; i < N; i++) p.set([(r() - 0.5) * PW, 2 + r() * 30, (r() - 0.5) * PH], i * 3);
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({ size: 0.35, color: 0xfff0cc, transparent: true, opacity: 0.45, depthWrite: false })); })();
+world.add(dust);
+
+/* =============================================================================
+ * THEME APPLICATION
+ * ===========================================================================*/
+let THEME = THEMES[CONFIG.THEME], themeKey = CONFIG.THEME;
+function applyTheme(k) {
+  themeKey = k; THEME = THEMES[k]; const pp = THEME.paper, fx = THEME.postfx;
+  redrawAll(THEME); drawTable(pp); drawMarkers(pp); drawHead(pp);
+  dashMat.color.set(pp.route); paperMat.displacementScale = 1.6 * pp.relief;
+  hemi.color.set(THEME.lights.ambient[0]); hemi.groundColor.set(pp.table[0]); hemi.intensity = isDark(pp.base) ? 1.5 : 1.95;
+  key.color.set(THEME.lights.directional[0]); key.intensity = isDark(pp.base) ? 1.55 : 1.75;
+  scene.background = new THREE.Color(pp.ui.bg);
+  mists.forEach(m => m.visible = pp.mist); dust.visible = pp.dust; dust.material.color.set(isDark(pp.base) ? pp.ink : '#fff0cc');
+  film.uniforms.uSepia.value = (fx.sepia || 0) * 0.65; film.uniforms.uVignette.value = (fx.vignette ?? 0.25) * 0.68; film.uniforms.uGrain.value = fx.grain ?? fx.paperGrain ?? 0.03;
+  bloom.enabled = !!fx.bloom; if (fx.bloom) { bloom.strength = fx.bloom.strength; bloom.radius = fx.bloom.radius; bloom.threshold = fx.bloom.threshold; }
+  const r = document.documentElement.style, u = pp.ui;
+  r.setProperty('--bg', u.bg); r.setProperty('--panel', u.panel); r.setProperty('--fg', u.fg); r.setProperty('--line', u.line); r.setProperty('--accent', pp.route);
+  document.querySelectorAll('.tbtn').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  renderLegend();
+}
+
+/* =============================================================================
+ * INTERACTION — UI, hover tooltips, replay, parallax, resize
+ * ===========================================================================*/
+const $ = (id) => document.getElementById(id);
+for (const [k, t] of Object.entries(THEMES)) {
+  const b = document.createElement('button'); b.className = 'tbtn'; b.dataset.k = k;
+  b.innerHTML = `<i style="background:conic-gradient(${t.paper.base} 0 50%, ${t.paper.ink} 50% 75%, ${t.paper.route} 75%)"></i>${t.label}`;
+  b.onclick = async () => { if (k === themeKey) return; $('loadingText').textContent = '正在重绘…'; await new Promise(r => setTimeout(r, 20)); applyTheme(k); };
+  $('themes').appendChild(b);
+}
+function renderLegend() {
+  const pp = THEME.paper, ink = pp.ink;
+  $('legend').innerHTML = `<div class="lbl">图例 LEGEND</div>
+    <div class="it"><svg viewBox="0 0 34 16"><path d="M2 8 H32" stroke="${pp.route}" stroke-width="3" stroke-dasharray="4 3"/></svg>丝路行程（示例）</div>
+    <div class="it"><svg viewBox="0 0 34 16"><circle cx="17" cy="8" r="5" fill="none" stroke="${pp.route}" stroke-width="2.5"/><circle cx="17" cy="8" r="2" fill="${ink}"/></svg>城邑驿站</div>
+    <div class="it"><svg viewBox="0 0 34 16"><path d="M4 14 L11 3 L18 14 M14 14 L21 5 L29 14" fill="none" stroke="${ink}" stroke-width="1.6"/></svg>山脉</div>
+    <div class="it"><svg viewBox="0 0 34 16">${[...Array(14)].map((_, i) => `<circle cx="${4 + (i * 7) % 27}" cy="${3 + (i * 5) % 11}" r="1.1" fill="${ink}"/>`).join('')}</svg>沙漠</div>
+    <div class="it"><svg viewBox="0 0 34 16"><path d="M2 9 Q8 3 14 9 T26 9 T34 8" fill="none" stroke="${pp.river}" stroke-width="2"/></svg>河流</div>
+    <div class="it"><svg viewBox="0 0 34 16"><path d="M2 4 H32 M2 8 H32 M2 12 H32" stroke="${ink}" stroke-width="1" opacity=".55"/></svg>海岸晕线</div>`;
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 7000); }
+// total distance (haversine)
+const hav = (a, b) => { const R = 6371, r = Math.PI / 180, dl = (b[1] - a[1]) * r, dn = (b[0] - a[0]) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const totalKm = CITIES.slice(1).reduce((s, c, i) => s + hav(CITIES[i].ll, c.ll), 0);
+$('stKm').textContent = Math.round(totalKm).toLocaleString('zh-CN'); $('stStops').textContent = CITIES.length;
+
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(-9, -9), par = { x: 0, y: 0, tx: 0, ty: 0 };
+let mouseXY = [0, 0], dirty = false;
+renderer.domElement.addEventListener('pointermove', (e) => { mouseXY = [e.clientX, e.clientY]; mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); par.tx = mouse.x; par.ty = mouse.y; dirty = true; });
+renderer.domElement.addEventListener('pointerleave', () => { par.tx = par.ty = 0; $('tip').style.display = 'none'; });
+function hover() {
+  if (!dirty) return; dirty = false;
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(markers.filter(m => m.userData.shown > 0.5), false)[0], tip = $('tip');
+  document.body.style.cursor = hit ? 'pointer' : '';
+  if (!hit) { tip.style.display = 'none'; return; }
+  const { city, index } = hit.object.userData;
+  tip.innerHTML = `<b>${city.name}</b> &nbsp;第 ${index + 1} 站<br/>${city.desc}<br/><span style="opacity:.7">${city.ll[0].toFixed(2)}°E, ${city.ll[1].toFixed(2)}°N · 距长安约 ${Math.round(CITIES.slice(1, index + 1).reduce((s, c, i) => s + hav(CITIES[i].ll, c.ll), 0)).toLocaleString('zh-CN')} 公里</span>`;
+  tip.style.display = 'block'; tip.style.left = Math.min(mouseXY[0] + 18, innerWidth - 260) + 'px'; tip.style.top = Math.min(mouseXY[1] + 18, innerHeight - 130) + 'px';
+}
+let routeStart = 0;
+$('replay').onclick = () => { routeStart = elapsed; markers.forEach(m => { m.userData.shown = 0; m.scale.set(0.001, 0.001, 1); }); };
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); fitCamera();
+});
+
+/* =============================================================================
+ * ANIMATE — route drawing, caravan, marker pop, mist, dust, parallax
+ * ===========================================================================*/
+const timer = new THREE.Timer(); let elapsed = 0, raf = 0, started = false;
+const easeBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+function frame(ts) {
+  raf = requestAnimationFrame(frame); timer.update(ts); const dt = Math.min(timer.getDelta(), 0.1); elapsed += dt;
+  if (started) {
+    const tr = elapsed - routeStart, prog = Math.min(1, Math.max(0, tr / CONFIG.ROUTE_SECONDS));
+    const eased = prog < 1 ? prog * prog * (3 - 2 * prog) * 0.15 + prog * 0.85 : 1;
+    dashes.count = Math.floor(eased * nDash);
+    const hu = prog < 1 ? eased : ((tr - CONFIG.ROUTE_SECONDS) / CONFIG.CARAVAN_SECONDS) % 1;
+    head.position.copy(curve.getPointAt(Math.min(hu, 0.9999))).add(new THREE.Vector3(0, 1.6 + Math.abs(Math.sin(elapsed * 6)) * 0.35, 0));
+    let current = 0;
+    markers.forEach((m, i) => { const ud = m.userData;
+      if (eased >= cityU[i] - 0.002) { ud.shown = Math.min(1, ud.shown + dt * 2.2); current = i; }
+      const s = ud.base * easeBack(ud.shown); m.scale.set(s * 0.8, s, 1);
+      ud.ring.material.opacity = ud.shown * 0.9; ud.ring.scale.setScalar(1 + (i === current && prog < 1 ? Math.sin(elapsed * 8) * 0.25 : 0)); });
+    $('bar').firstElementChild.style.width = (eased * 100).toFixed(1) + '%'; $('stPct').textContent = Math.round(eased * 100) + '%';
+    $('now').textContent = prog < 1 ? CITIES[current].name : '抵达' + CITIES[CITIES.length - 1].name;
+  }
+  mists.forEach(m => { m.position.x += m.userData.speed * dt; if (m.position.x > PW * 0.7) m.position.x = -PW * 0.7; m.material.opacity = 0.28 + Math.sin(elapsed * 0.4 + m.userData.speed * 9) * 0.07; });
+  if (dust.visible) { const p = dust.geometry.attributes.position; for (let i = 0; i < p.count; i++) { p.setY(i, p.getY(i) + Math.sin(elapsed * 0.5 + i) * 0.004); p.setX(i, p.getX(i) + 0.01); if (p.getX(i) > PW / 2) p.setX(i, -PW / 2); } p.needsUpdate = true; }
+  par.x += (par.tx - par.x) * 0.04; par.y += (par.ty - par.y) * 0.04;            // gentle parallax tilt
+  world.rotation.x = -par.y * 0.035 + Math.sin(elapsed * 0.25) * 0.006; world.rotation.z = -par.x * 0.03 + Math.cos(elapsed * 0.2) * 0.005;
+  film.uniforms.uTime.value = elapsed;
+  controls.update(); hover(); composer.render();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { timer.reset(); frame(); } });
+
+/* boot */
+(async function boot() {
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('theme') && THEMES[qs.get('theme')]) themeKey = qs.get('theme');
+  try { await Promise.race([document.fonts.load(`64px "Ma Shan Zheng"`, '丝绸之路长安敦煌'), new Promise(r => setTimeout(r, 2500))]); } catch (e) { /* fallback fonts */ }
+  await loadData();
+  applyTheme(themeKey);
+  const l = $('loading'); l.style.opacity = 0; setTimeout(() => l.style.display = 'none', 600);
+  routeStart = elapsed + 0.6; started = true;
+  if (qs.get('progress')) routeStart = elapsed - CONFIG.ROUTE_SECONDS * +qs.get('progress');   // ?progress=1 → fully drawn (screenshots)
+  frame();
+})();
+</script>
+</body>
+</html>

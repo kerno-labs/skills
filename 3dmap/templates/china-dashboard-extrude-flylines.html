@@ -1,0 +1,1131 @@
+<!doctype html>
+<!--
+================================================================================
+ china-dashboard-extrude-flylines.html — 3D 中国数据大屏（挤出 + 飞线 + 下钻）
+================================================================================
+ PURPOSE
+   Three.js data dashboard of China: DataV GeoJSON (100000_full.json) projected
+   with d3-geo Mercator, value-extruded provinces (ramp colored), glowing borders,
+   fly lines from a hub (北京) with moving light heads, ripple rings + light
+   pillars at destinations, radial scan-light sweep, bloom, starfield + grid floor,
+   hover tooltip, click drill-down ({adcode}_full.json) with back button, ranking
+   TOP10 + KPI panels, auto-rotate / auto-tour, theme switcher, drag-drop GeoJSON.
+
+ HOW TO CUSTOMIZE
+   • Data   → DATA section: set USER_VALUES = [{adcode:440000,value:123}] or
+              [{name:'广东省',value:123}]; otherwise seeded demo values are used
+              (UI says "示例数据" — remove the badge when using real data).
+              Fly lines: CONFIG.hub + CONFIG.destinations (lng/lat + optional value).
+   • Region → CONFIG.rootAdcode (e.g. 440000 to start at Guangdong). Root 100000
+              uses geoMercator().center([104,36]); other roots auto-fit.
+   • Theme  → CONFIG.defaultTheme, or add a theme object (from themes/themes.json)
+              to THEMES. Switching calls applyTheme() → full clean rebuild.
+   • Camera → homeView() (distance/elevation), CONFIG.autoRotate, tour interval.
+   • Look   → CONFIG.baseDepth/valueDepth (extrusion), CONFIG.scanSpeed.
+   • URL    → ?theme=<key>  ?drill=<adcode>  ?shot (no intro animation, for
+              headless screenshots)  ?timeout=0 (no fetch abort timer)  ?debug
+
+ KEY FUNCTIONS
+   loadRoot()            fetch root GeoJSON (loading/error UI)
+   enterLevel(level)     dispose old map → buildMap → panels → camera fly
+   buildMap(level)       projection, regions (extrude+borders+labels), JD lines,
+                         fly lines, ripples, pillars
+   buildRegion()         one province: ExtrudeGeometry + top/side materials + borders
+   buildFlylines()       Bezier tube + shader light head + head sprite
+   applyTheme(key)       restyle CSS vars, background, lights, bloom, rebuild layers
+   drillDown()/drillUp() drill-down stack, focusRegion(), flyTo(), tour logic
+   loop()                animation (paused when document.hidden)
+================================================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>3D 中国数据大屏 · 挤出与飞线</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "d3-geo": "https://cdn.jsdelivr.net/npm/d3-geo@3.1.2/+esm"
+} }
+</script>
+<style>
+  :root{
+    --text:#cfefff; --accent:#00e5ff; --border:#3fd0ff; --hl:#00ffd5;
+    --panel-bg:rgba(4,23,58,.45); --panel-line:rgba(63,208,255,.35);
+    --ramp:linear-gradient(90deg,#0b3c6f,#a6f0ff);
+    --font:'PingFang SC','Microsoft YaHei',sans-serif; --muted:rgba(207,239,255,.6);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden;background:#020b1a;color:var(--text);font-family:var(--font)}
+  #stage{position:fixed;inset:0}
+  #stage canvas{display:block}
+  #labels{position:fixed;inset:0;pointer-events:none}
+  button{font-family:inherit;color:inherit}
+
+  /* ---------- top bar ---------- */
+  .topbar{position:fixed;top:0;left:0;right:0;height:72px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;pointer-events:none;z-index:5;
+    background:linear-gradient(180deg,var(--panel-bg),transparent)}
+  .topbar::after{content:"";position:absolute;left:0;right:0;bottom:8px;height:1px;background:linear-gradient(90deg,transparent,var(--border),transparent);opacity:.6}
+  .tb-title{position:absolute;left:50%;transform:translateX(-50%);text-align:center;top:10px}
+  .tb-title h1{font-size:28px;letter-spacing:6px;font-weight:700;
+    background:linear-gradient(180deg,#fff,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 0 10px color-mix(in srgb,var(--accent) 60%,transparent))}
+  .tb-sub{font-size:11px;letter-spacing:4px;color:var(--muted);margin-top:2px}
+  .tb-side{display:flex;gap:12px;align-items:center;font-size:13px;color:var(--muted)}
+  .badge{padding:3px 10px;border:1px solid var(--hl);color:var(--hl);border-radius:999px;font-size:12px;letter-spacing:1px;background:color-mix(in srgb,var(--hl) 12%,transparent)}
+  #clock{font-variant-numeric:tabular-nums;color:var(--text)}
+
+  /* ---------- glass panels ---------- */
+  .panel{position:fixed;z-index:4;background:var(--panel-bg);border:1px solid var(--panel-line);border-radius:10px;
+    backdrop-filter:blur(12px) saturate(140%);-webkit-backdrop-filter:blur(12px) saturate(140%);
+    box-shadow:0 8px 32px rgba(0,0,0,.25), inset 0 0 24px color-mix(in srgb,var(--border) 10%,transparent);padding:14px 16px}
+  .panel::before,.panel::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--accent);pointer-events:none}
+  .panel::before{top:-1px;left:-1px;border-right:0;border-bottom:0;border-top-left-radius:10px}
+  .panel::after{bottom:-1px;right:-1px;border-left:0;border-top:0;border-bottom-right-radius:10px}
+  .panel h3{font-size:15px;letter-spacing:2px;margin-bottom:10px;padding-left:10px;border-left:3px solid var(--accent);display:flex;justify-content:space-between;align-items:center}
+  .panel h3 small{font-size:11px;color:var(--muted);letter-spacing:0;font-weight:400}
+  .left{left:20px;top:88px;width:300px;max-height:calc(100vh - 290px);overflow:hidden}
+  .right{right:20px;top:88px;width:300px;max-height:calc(100vh - 230px);overflow:hidden}
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  .kpi{padding:10px;border-radius:8px;background:color-mix(in srgb,var(--border) 8%,transparent);border:1px solid color-mix(in srgb,var(--border) 20%,transparent)}
+  .kpi .k{font-size:12px;color:var(--muted)}
+  .kpi .v{font-size:22px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;color:var(--accent);text-shadow:0 0 12px color-mix(in srgb,var(--accent) 50%,transparent)}
+  .kpi .v small{font-size:11px;color:var(--muted);font-weight:400;margin-left:2px}
+  .top-region{font-size:13px;color:var(--muted);margin:-4px 0 14px}
+  .top-region b{color:var(--hl)}
+  ul,ol{list-style:none}
+  #flowList li{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px dashed color-mix(in srgb,var(--border) 18%,transparent)}
+  #flowList .dot{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor;background:currentColor}
+  #flowList .fv{margin-left:auto;font-variant-numeric:tabular-nums}
+  #rankList li{display:grid;grid-template-columns:26px 64px 1fr 64px;align-items:center;gap:8px;font-size:13px;padding:6px 4px;border-radius:6px;cursor:pointer;transition:background .2s}
+  #rankList li:hover,#rankList li.on{background:color-mix(in srgb,var(--hl) 14%,transparent)}
+  #rankList .rk{font-weight:700;font-size:12px;text-align:center;border-radius:4px;padding:1px 0;background:color-mix(in srgb,var(--border) 18%,transparent)}
+  #rankList li:nth-child(-n+3) .rk{background:var(--accent);color:#001}
+  #rankList .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #rankList .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--border) 12%,transparent);overflow:hidden}
+  #rankList .bar i{display:block;height:100%;border-radius:3px;transition:width 1s cubic-bezier(.2,.8,.2,1)}
+  #rankList .val{text-align:right;font-variant-numeric:tabular-nums}
+
+  .legend{left:20px;bottom:20px;width:300px}
+  .legend .grad{height:10px;border-radius:5px;background:var(--ramp);box-shadow:0 0 12px color-mix(in srgb,var(--border) 30%,transparent)}
+  .legend .sw{display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .legend .lg-row{display:flex;gap:14px;margin-top:10px;font-size:12px;color:var(--muted)}
+  .legend .lg-row span{display:flex;align-items:center;gap:6px}
+  .legend .lg-row i{display:inline-block;width:18px;height:3px;border-radius:2px;background:var(--accent);box-shadow:0 0 6px var(--accent)}
+  .legend .lg-row i.ring{width:10px;height:10px;border-radius:50%;background:none;border:2px solid var(--hl)}
+
+  .themes{right:20px;bottom:20px;width:300px}
+  #themeChips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{display:flex;align-items:center;gap:6px;font-size:12px;padding:5px 9px;border-radius:999px;cursor:pointer;
+    border:1px solid color-mix(in srgb,var(--border) 30%,transparent);background:transparent;transition:all .2s}
+  .chip i{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .chip:hover{border-color:var(--hl)}
+  .chip.on{background:color-mix(in srgb,var(--hl) 18%,transparent);border-color:var(--hl)}
+
+  .toolbar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:4;display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:999px}
+  .toolbar.panel::before,.toolbar.panel::after{display:none}
+  .tg{font-size:13px;padding:6px 14px;border-radius:999px;border:1px solid color-mix(in srgb,var(--border) 30%,transparent);background:transparent;cursor:pointer;transition:all .2s}
+  .tg.on{background:var(--accent);color:#001;border-color:var(--accent);box-shadow:0 0 14px color-mix(in srgb,var(--accent) 50%,transparent)}
+  .hint{font-size:12px;color:var(--muted);padding:0 8px;white-space:nowrap}
+
+  .crumbs{position:fixed;left:340px;top:88px;z-index:4;display:flex;align-items:center;gap:10px;font-size:13px}
+  #backBtn{display:none;padding:6px 14px;border-radius:6px;border:1px solid var(--hl);background:color-mix(in srgb,var(--hl) 15%,transparent);cursor:pointer;color:var(--hl)}
+  #backBtn:hover{background:color-mix(in srgb,var(--hl) 30%,transparent)}
+  #crumbs{color:var(--muted)} #crumbs b{color:var(--text)}
+
+  /* ---------- tooltip / labels ---------- */
+  #tooltip{position:fixed;z-index:6;pointer-events:none;min-width:180px;padding:10px 14px;border-radius:8px;opacity:0;transform:translate(14px,14px);transition:opacity .15s;
+    background:var(--panel-bg);border:1px solid var(--hl);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 0 20px color-mix(in srgb,var(--hl) 30%,transparent)}
+  #tooltip.show{opacity:1}
+  #tooltip.tour{transform:translate(-50%,calc(-100% - 18px))}
+  .tt-name{font-size:16px;font-weight:700;color:var(--hl);margin-bottom:6px}
+  .tt-row{display:flex;justify-content:space-between;gap:16px;font-size:12px;color:var(--muted);line-height:1.8}
+  .tt-row b{color:var(--text);font-variant-numeric:tabular-nums}
+  .tt-hint{margin-top:6px;font-size:11px;color:var(--accent)}
+  .rlabel{font-size:11px;color:var(--text);opacity:.8;white-space:nowrap;text-shadow:0 0 4px #000,0 0 8px rgba(0,0,0,.6);transition:all .2s;letter-spacing:1px}
+  .rlabel.on{opacity:1;color:var(--hl);font-size:14px;font-weight:700}
+  .light-ui .rlabel{text-shadow:0 0 3px #fff,0 0 6px #fff}
+  .hublabel{font-size:12px;padding:2px 8px;border-radius:4px;border:1px solid var(--hl);color:var(--hl);background:var(--panel-bg);white-space:nowrap;transform:translateY(-22px)}
+
+  /* ---------- loading / error / drop ---------- */
+  .overlay{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:rgba(2,8,20,.75);backdrop-filter:blur(6px);transition:opacity .5s}
+  .overlay.hide{opacity:0;pointer-events:none}
+  .spinner{width:56px;height:56px;border-radius:50%;border:3px solid color-mix(in srgb,var(--accent) 20%,transparent);border-top-color:var(--accent);animation:spin 1s linear infinite;box-shadow:0 0 24px color-mix(in srgb,var(--accent) 40%,transparent)}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .overlay p{font-size:15px;letter-spacing:2px}
+  .overlay small{color:var(--muted);font-size:12px}
+  #error{display:none}
+  #error.show{display:flex}
+  #error .box{max-width:520px;text-align:center;padding:28px 32px}
+  #error .box h2{color:#ff6b7a;margin-bottom:10px;font-size:20px}
+  #error .box .msg{font-size:13px;color:var(--muted);margin-bottom:18px;word-break:break-all}
+  #error .btns{display:flex;gap:10px;justify-content:center;margin-bottom:16px}
+  #error .btns button,#error .btns label{padding:8px 18px;border-radius:6px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);cursor:pointer;font-size:14px;color:var(--text)}
+  #error .drop{border:2px dashed var(--panel-line);border-radius:10px;padding:18px;font-size:13px;color:var(--muted)}
+  #dropHint{position:fixed;inset:12px;z-index:11;border:3px dashed var(--hl);border-radius:16px;display:none;align-items:center;justify-content:center;font-size:24px;color:var(--hl);background:rgba(0,0,0,.4);pointer-events:none}
+  #dropHint.show{display:flex}
+  #mini{position:fixed;top:92px;left:50%;transform:translateX(-50%);z-index:6;padding:6px 16px;border-radius:999px;font-size:13px;display:none}
+  #mini.show{display:block}
+  #mini.panel::before,#mini.panel::after{display:none}
+  #toast{position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:12;padding:8px 18px;border-radius:8px;font-size:13px;background:rgba(160,30,50,.85);color:#fff;opacity:0;transition:opacity .3s;pointer-events:none}
+  #toast.show{opacity:1}
+  @media (max-width:1100px){.left,.right{display:none}.crumbs{left:20px}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="labels"></div>
+
+<header class="topbar">
+  <div class="tb-side"><span id="clock">--</span></div>
+  <div class="tb-title"><h1 id="title">全国区域运营态势</h1><div class="tb-sub">REGIONAL OPERATIONS · 3D DATA DASHBOARD</div></div>
+  <div class="tb-side"><span class="badge">示例数据</span><span>边界：DataV.GeoAtlas</span></div>
+</header>
+
+<nav class="crumbs"><button id="backBtn">← 返回上级</button><span id="crumbs"></span></nav>
+<div id="mini" class="panel">正在加载…</div>
+
+<aside class="panel left">
+  <h3>核心指标 <small id="metricName">年度业务量 · 万单</small></h3>
+  <div class="kpis">
+    <div class="kpi"><div class="k">总量</div><div class="v" id="kTotal">0</div></div>
+    <div class="kpi"><div class="k">覆盖区域</div><div class="v" id="kCount">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">区域均值</div><div class="v" id="kAvg">0</div></div>
+    <div class="kpi"><div class="k">重点线路</div><div class="v" id="kFlows">0<small>条</small></div></div>
+  </div>
+  <div class="top-region">最高区域：<b id="kTop">-</b></div>
+  <h3>重点线路 <small id="hubName">枢纽：北京</small></h3>
+  <ul id="flowList"></ul>
+</aside>
+
+<aside class="panel right">
+  <h3>区域排行 TOP10 <small>点击定位</small></h3>
+  <ol id="rankList"></ol>
+</aside>
+
+<div class="panel legend">
+  <h3>图例 <small id="legendTitle">年度业务量（万单）</small></h3>
+  <div class="grad"></div>
+  <div class="sw" id="legendTicks"></div>
+  <div class="lg-row"><span><i></i>飞线流向</span><span><i class="ring"></i>目的地</span><span>高度 ∝ 数值</span></div>
+</div>
+
+<div class="panel toolbar">
+  <button class="tg on" id="tgRotate">自动旋转</button>
+  <button class="tg" id="tgTour">自动巡游</button>
+  <button class="tg on" id="tgLabels">标签</button>
+  <button class="tg on" id="tgFly">飞线</button>
+  <span class="hint">拖拽旋转 · 滚轮缩放 · 点击区域下钻 · Esc 返回</span>
+</div>
+
+<div class="panel themes"><h3>主题 <small>实时切换</small></h3><div id="themeChips"></div></div>
+
+<div id="tooltip"></div>
+<div id="loading" class="overlay"><div class="spinner"></div><p>正在加载地图数据…</p><small id="loadingUrl"></small></div>
+<div id="error" class="overlay">
+  <div class="panel box" style="position:relative">
+    <h2>地图数据加载失败</h2>
+    <div class="msg" id="errMsg"></div>
+    <div class="btns">
+      <button id="retryBtn">重试</button>
+      <label>选择本地 GeoJSON<input id="fileInput" type="file" accept=".json,.geojson,application/json" hidden></label>
+    </div>
+    <div class="drop">或将 GeoJSON 文件拖拽到页面任意位置<br>（DataV 格式：properties 含 name / adcode / center / childrenNum）</div>
+  </div>
+</div>
+<div id="dropHint">释放以加载 GeoJSON 文件</div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { geoMercator } from 'd3-geo';
+
+/* =============================================================================
+ * CONFIG
+ * ===========================================================================*/
+const CONFIG = {
+  geoBase: 'https://geo.datav.aliyun.com/areas_v3/bound/',
+  rootAdcode: 100000,
+  rootName: '全国',
+  title: '区域运营态势',
+  metric: { name: '年度业务量', unit: '万单' },
+  seed: 20261127,
+  chinaCenter: [104, 36],
+  chinaScale: 92,          // Mercator scale for the national view (≈100 world units wide)
+  fitSize: 110,            // world-unit width used to auto-fit province/city views
+  baseDepth: 1.6,          // min extrusion height
+  valueDepth: 4.2,         // extra height for max value
+  scanSpeed: 22,           // world units / second
+  autoRotate: true,
+  tourInterval: 4.2,       // seconds per region in auto tour
+  fetchTimeout: 15000,
+  defaultTheme: 'tech-blue',
+  hub: { name: '北京', lnglat: [116.405, 39.905] },
+  destinations: [
+    { name: '上海', lnglat: [121.47, 31.23] }, { name: '广州', lnglat: [113.26, 23.13] },
+    { name: '深圳', lnglat: [114.06, 22.54] }, { name: '成都', lnglat: [104.07, 30.57] },
+    { name: '重庆', lnglat: [106.55, 29.56] }, { name: '武汉', lnglat: [114.31, 30.59] },
+    { name: '西安', lnglat: [108.94, 34.34] }, { name: '乌鲁木齐', lnglat: [87.62, 43.83] },
+    { name: '拉萨', lnglat: [91.13, 29.65] }, { name: '哈尔滨', lnglat: [126.53, 45.80] },
+    { name: '昆明', lnglat: [102.83, 24.88] }, { name: '杭州', lnglat: [120.16, 30.27] },
+    { name: '兰州', lnglat: [103.83, 36.06] }, { name: '南宁', lnglat: [108.37, 22.82] },
+    { name: '沈阳', lnglat: [123.43, 41.80] }, { name: '福州', lnglat: [119.30, 26.08] },
+  ],
+  maxChildFlows: 10,
+  // ?shot → no intro animation, final state on first frame (headless screenshots where rAF barely ticks)
+  introAnimation: !new URLSearchParams(location.search).has('shot'),
+};
+
+/* =============================================================================
+ * THEME  (copied from themes/themes.json — family includes "dataviz")
+ * ===========================================================================*/
+const THEMES = {
+  'tech-blue': {
+    label: '科技蓝大屏', family: ['dataviz', 'globe'], background: '#020b1a', backgroundGradient: ['#04173a', '#01050f'],
+    fog: { color: '#020b1a', near: 80, far: 400 },
+    land: { top: '#0a3a6b', side: '#06244a', opacity: 0.92, metalness: 0.2, roughness: 0.6 },
+    border: { color: '#3fd0ff', glow: '#00b4ff', width: 1.5 }, highlight: '#00ffd5',
+    accent: ['#00e5ff', '#00ffa3', '#ffd23f', '#ff5d73'], ramp: ['#0b3c6f', '#1066a8', '#1b9fe0', '#3fd0ff', '#a6f0ff'],
+    lights: { ambient: ['#4a7bd1', 0.6], directional: ['#9fd8ff', 1.2] },
+    postfx: { bloom: { strength: 1.1, radius: 0.4, threshold: 0.15 } },
+    effects: ['scanline', 'borderFlow', 'gridFloor', 'particles'], font: { family: "'PingFang SC','Microsoft YaHei',sans-serif", color: '#cfefff' },
+  },
+  'aurora': {
+    label: '极光渐变', family: ['dataviz', 'globe'], background: '#050816', backgroundGradient: ['#0b1a3a', '#020309'],
+    fog: { color: '#050816', near: 90, far: 420 },
+    land: { top: '#14213d', side: '#0a1124', opacity: 0.9, gradientTop: ['#00d4ff', '#7b2ff7'] },
+    border: { color: '#7af5ff', glow: '#7b2ff7', width: 1.4 }, highlight: '#7af5ff',
+    accent: ['#00d4ff', '#7b2ff7', '#00ffa3', '#ff6ad5'], ramp: ['#1a1f5c', '#3a2fb0', '#7b2ff7', '#00d4ff', '#b8fff0'],
+    lights: { ambient: ['#6a7cff', 0.5], directional: ['#c8f7ff', 1.0] },
+    postfx: { bloom: { strength: 1.2, radius: 0.7, threshold: 0.1 } },
+    effects: ['stars', 'auroraSky', 'borderFlow'], font: { family: "'Inter','PingFang SC',sans-serif", color: '#e0f7ff' },
+  },
+  'cyberpunk': {
+    label: '赛博朋克霓虹', family: ['dataviz', 'geo', 'stylized'], background: '#0b0014', backgroundGradient: ['#1a0033', '#05000a'],
+    fog: { color: '#12001f', near: 60, far: 350 },
+    land: { top: '#1d0b3a', side: '#0e0420', opacity: 0.95, metalness: 0.6, roughness: 0.3 },
+    border: { color: '#ff2bd6', glow: '#ff00c8', width: 2 }, highlight: '#fff200',
+    accent: ['#ff2bd6', '#00f0ff', '#fff200', '#7c3aff'], ramp: ['#2a0a4a', '#6a00a8', '#c400ff', '#ff2bd6', '#ffb3f0'],
+    lights: { ambient: ['#7c3aff', 0.5], directional: ['#ff7ae0', 1.0] },
+    postfx: { bloom: { strength: 1.6, radius: 0.5, threshold: 0.1 }, chromaticAberration: 0.002 },
+    effects: ['gridFloor', 'borderFlow', 'glitch'], font: { family: "'Orbitron','PingFang SC',sans-serif", color: '#ffd6f6' },
+  },
+  'dark-elegant': {
+    label: '暗夜金', family: ['dataviz', 'geo', 'globe'], background: '#0d0d0f', backgroundGradient: ['#1a1a1f', '#050506'],
+    fog: { color: '#0d0d0f', near: 100, far: 450 },
+    land: { top: '#1c1c22', side: '#111115', opacity: 1, metalness: 0.4, roughness: 0.5 },
+    border: { color: '#c9a45c', glow: '#e8c27a', width: 1.2 }, highlight: '#ffd27a',
+    accent: ['#e8c27a', '#ffffff', '#9b8458', '#d46a4c'], ramp: ['#2b2418', '#5a4a2c', '#8f7444', '#c9a45c', '#f4dca2'],
+    lights: { ambient: ['#ffffff', 0.3], directional: ['#ffe6b0', 1.1] },
+    postfx: { bloom: { strength: 0.6, radius: 0.3, threshold: 0.4 } },
+    effects: ['borderFlow'], font: { family: "'Noto Serif SC',serif", color: '#f1e3c2' },
+  },
+  'sunset-warm': {
+    label: '日落暖调', family: ['dataviz', 'geo', 'globe'], background: '#1e1126', backgroundGradient: ['#3a1c3f', '#120a18'],
+    fog: { color: '#2a1530', near: 80, far: 380 },
+    land: { top: '#3d2140', side: '#24122a', opacity: 0.95 },
+    border: { color: '#ff9e64', glow: '#ff6b6b', width: 1.4 }, highlight: '#ffe29a',
+    accent: ['#ff9e64', '#ff6b6b', '#ffe29a', '#c77dff'], ramp: ['#3d1e4a', '#7a2e5a', '#c4455d', '#ff7b54', '#ffd27a'],
+    lights: { ambient: ['#ff9e9e', 0.5], directional: ['#ffcf99', 1.1] },
+    postfx: { bloom: { strength: 0.9, radius: 0.5, threshold: 0.2 } },
+    effects: ['borderFlow', 'particles'], font: { family: "'Inter','PingFang SC',sans-serif", color: '#ffe9d6' },
+  },
+  'minimal-light': {
+    label: '极简浅色商务', family: ['dataviz', 'geo'], background: '#f5f7fa', backgroundGradient: ['#ffffff', '#e9edf3'],
+    fog: null,
+    land: { top: '#ffffff', side: '#d5dbe5', opacity: 1, metalness: 0, roughness: 0.9 },
+    border: { color: '#9aa6b8', glow: null, width: 1 }, highlight: '#2f6bff',
+    accent: ['#2f6bff', '#14b8a6', '#f59e0b', '#ef4444'], ramp: ['#e6eeff', '#b8ccff', '#7aa0ff', '#3f6fff', '#1d3fbf'],
+    lights: { ambient: ['#ffffff', 0.8], directional: ['#ffffff', 0.9] },
+    postfx: { ssao: true, softShadows: true },
+    effects: ['shadowFloor'], font: { family: "'Inter','PingFang SC',sans-serif", color: '#1f2937' },
+  },
+};
+const QS = new URLSearchParams(location.search);   // deep links: ?theme=cyberpunk&drill=440000
+let themeKey = [QS.get('theme'), localStorage.getItem('3dmap-theme')].find(k => k && THEMES[k]) || CONFIG.defaultTheme;
+let THEME = THEMES[themeKey];
+const isLightTheme = (t) => new THREE.Color(t.background).getHSL({}).l > 0.5;
+
+/* =============================================================================
+ * DATA
+ * ===========================================================================*/
+// Plug real data here: [{adcode:440000, value:12900}] or [{name:'广东省', value:12900}]
+const USER_VALUES = null;
+
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hashStr(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+const seeded = (key) => { const r = mulberry32(hashStr(key) ^ CONFIG.seed); r(); return r; };
+const norm = (s = '') => s.replace(/(省|市|自治区|特别行政区|地区|盟)$/g, '').replace(/(壮族|回族|维吾尔)/g, '');
+const shortName = (s = '') => norm(norm(s)) || s;
+const fmt = (v) => Math.round(v).toLocaleString('zh-CN');
+const isJD = (f) => String(f.properties?.adcode ?? '').includes('JD') || !f.properties?.name;
+
+function valueOf(f) {
+  const p = f.properties || {};
+  if (USER_VALUES) {
+    const hit = USER_VALUES.find(d => (d.adcode != null && +d.adcode === +p.adcode) || (d.name && norm(d.name) === norm(p.name)));
+    return hit ? +hit.value : 0;
+  }
+  const r = seeded(p.adcode ?? p.name);
+  return Math.round(600 + Math.pow(r(), 1.5) * 12000);
+}
+
+const geoCache = new Map();
+async function fetchJSON(url) {
+  if (geoCache.has(url)) return geoCache.get(url);
+  const ctrl = new AbortController();
+  // ?timeout=0 disables the abort timer (needed for headless --virtual-time-budget screenshots)
+  const ms = new URLSearchParams(location.search).has('timeout') ? +new URLSearchParams(location.search).get('timeout') : CONFIG.fetchTimeout;
+  const timer = ms > 0 ? setTimeout(() => ctrl.abort(), ms) : 0;
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (!json || !Array.isArray(json.features)) throw new Error('返回内容不是 GeoJSON FeatureCollection');
+    geoCache.set(url, json);
+    return json;
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? '请求超时' : e.message);
+  } finally { clearTimeout(timer); }
+}
+
+/* =============================================================================
+ * SCENE
+ * ===========================================================================*/
+const $ = (id) => document.getElementById(id);
+const stage = $('stage');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  showError('当前浏览器不支持 WebGL：' + e.message);
+  throw e;
+}
+const PR = () => Math.min(window.devicePixelRatio || 1, 2);
+renderer.setPixelRatio(PR());
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+stage.appendChild(renderer.domElement);
+
+const labelRenderer = new CSS2DRenderer({ element: $('labels') });
+labelRenderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.5, 3000);
+camera.position.set(0, 120, 110);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = 1.32;
+controls.minDistance = 30;
+controls.maxDistance = 320;
+controls.autoRotate = CONFIG.autoRotate;
+controls.autoRotateSpeed = 0.5;
+controls.target.set(0, 0, 6);
+
+const ambient = new THREE.AmbientLight('#ffffff', 0.5);
+const dirLight = new THREE.DirectionalLight('#ffffff', 1);
+dirLight.position.set(-40, 90, 60);
+const rimLight = new THREE.PointLight('#00ffff', 400, 260, 1.6);
+rimLight.position.set(40, 40, -60);
+scene.add(ambient, dirLight, rimLight);
+
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(PR());
+composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 1, 0.4, 0.15);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Shared uniforms: every shader references these objects, so one update animates all.
+const U = {
+  time: { value: 0 },
+  scanR: { value: 120 },
+  scanColor: { value: new THREE.Color() },
+  flyAlpha: { value: 0 },
+};
+
+/* =============================================================================
+ * LAYERS — decor (background, stars, grid floor, rings, particles)
+ * ===========================================================================*/
+let decor = null, bgTexture = null, particles = null, rings = [];
+const isLight = () => isLightTheme(THEME);
+const blendMode = () => isLight() ? THREE.NormalBlending : THREE.AdditiveBlending;
+
+function makeDotTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.3, 'rgba(255,255,255,.6)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const dotTex = makeDotTexture();
+
+function buildDecor() {
+  if (decor) disposeObject(decor);
+  decor = new THREE.Group(); decor.name = 'decor'; scene.add(decor);
+  // background radial gradient
+  bgTexture?.dispose();
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d'); const [g0, g1] = THEME.backgroundGradient || [THEME.background, THEME.background];
+  const grd = g.createRadialGradient(256, 210, 20, 256, 256, 380);
+  grd.addColorStop(0, g0); grd.addColorStop(1, g1); g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
+  bgTexture = new THREE.CanvasTexture(c); bgTexture.colorSpace = THREE.SRGBColorSpace;
+  scene.background = bgTexture;
+  scene.fog = THEME.fog ? new THREE.Fog(THEME.fog.color, THEME.fog.near * 1.3, THEME.fog.far * 1.6) : null;
+
+  // starfield
+  if (!isLight()) {
+    const n = 2600, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), r = seeded('stars');
+    const tint = new THREE.Color(THEME.accent[0]);
+    for (let i = 0; i < n; i++) {
+      const u = r() * 2 - 1, th = r() * Math.PI * 2, rad = 500 + r() * 700, s = Math.sqrt(1 - u * u);
+      pos.set([rad * s * Math.cos(th), Math.abs(rad * u) * 0.8 - 60, rad * s * Math.sin(th)], i * 3);
+      const k = 0.5 + r() * 0.5; const cc = new THREE.Color(1, 1, 1).lerp(tint, r() * 0.6).multiplyScalar(k);
+      col.set([cc.r, cc.g, cc.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 2.2, map: dotTex, vertexColors: true, transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+    stars.name = 'stars'; decor.add(stars);
+  }
+
+  // grid floor with radial fade + scan ring
+  const gridMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: blendMode(),
+    uniforms: { uTime: U.time, uScanR: U.scanR, uScan: U.scanColor, uColor: { value: new THREE.Color(THEME.border.color) }, uAlpha: { value: isLight() ? 0.5 : 0.32 } },
+    vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `
+      varying vec3 vW; uniform vec3 uColor; uniform vec3 uScan; uniform float uTime, uScanR, uAlpha;
+      float grid(vec2 p, float s){ vec2 q = p / s; vec2 fw = max(fwidth(q), vec2(1e-4)); vec2 g = abs(fract(q - 0.5) - 0.5) / fw; return 1.0 - min(min(g.x, g.y), 1.0); }
+      void main(){
+        float d = length(vW.xz);
+        float g = grid(vW.xz, 4.0) * 0.45 + grid(vW.xz, 20.0) * 0.9;
+        float fade = 1.0 - smoothstep(30.0, 190.0, d);
+        float r = mod(uTime * ${CONFIG.scanSpeed.toFixed(1)}, uScanR);
+        float band = smoothstep(r - 6.0, r, d) * (1.0 - smoothstep(r, r + 0.6, d));
+        gl_FragColor = vec4(uColor * g + uScan * band * 0.6, (g * uAlpha + band * 0.16) * fade);
+      }`,
+  });
+  const grid = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), gridMat);
+  grid.rotation.x = -Math.PI / 2; grid.position.y = -0.6; grid.renderOrder = -2; decor.add(grid);
+
+  // decorative rotating dashed rings
+  rings = [];
+  const ringDefs = [[72, 73.2, 64, 0.55, THEME.border.color], [78, 78.6, 180, 0.35, THEME.accent[0]], [86, 88, 6, 0.05, THEME.highlight]];
+  for (const [ri, ro, seg, op, color] of ringDefs) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(ri, ro, 256, 1), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: blendMode(), side: THREE.DoubleSide,
+      uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: op }, uSeg: { value: seg } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uOpacity, uSeg;
+        void main(){ vec2 p = vUv - 0.5; float a = atan(p.y, p.x) / 6.2831853 + 0.5; float dash = step(0.35, fract(a * uSeg));
+          gl_FragColor = vec4(uColor, uOpacity * dash); }`,
+    }));
+    m.rotation.x = -Math.PI / 2; m.position.set(0, -0.5, 6); m.renderOrder = -1; decor.add(m); rings.push(m);
+  }
+
+  // rising particles
+  const pn = 360, pp = new Float32Array(pn * 3), pr = seeded('particles');
+  for (let i = 0; i < pn; i++) pp.set([(pr() - 0.5) * 140, pr() * 40, (pr() - 0.5) * 110 + 6], i * 3);
+  const pgeo = new THREE.BufferGeometry(); pgeo.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+  particles = new THREE.Points(pgeo, new THREE.PointsMaterial({ size: 0.9, map: dotTex, color: THEME.accent[0], transparent: true, opacity: isLight() ? 0.5 : 0.8, depthWrite: false, blending: blendMode() }));
+  decor.add(particles);
+}
+
+/* =============================================================================
+ * LAYERS — map (regions, borders, labels, fly lines, ripples, pillars)
+ * ===========================================================================*/
+let mapRoot = null, regions = [], meshes = [], flylines = [], currentLevel = null, levelStack = [];
+const raycaster = new THREE.Raycaster();
+
+function makeProjection(level) {
+  if (level.isChina) return geoMercator().center(CONFIG.chinaCenter).scale(CONFIG.chinaScale).translate([0, 0]);
+  // Manual bbox fit (d3 fitExtent is sensitive to ring winding; DataV uses RFC7946 winding).
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const f of level.fc.features) {
+    if (isJD(f)) continue;
+    eachCoord(f.geometry, ([x, y]) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; });
+  }
+  const proj = geoMercator().center([(x0 + x1) / 2, (y0 + y1) / 2]).scale(1).translate([0, 0]);
+  const a = proj([x0, y1]), b = proj([x1, y0]);
+  const s = Math.min(CONFIG.fitSize / Math.abs(b[0] - a[0]), (CONFIG.fitSize * 0.82) / Math.abs(b[1] - a[1]));
+  return proj.scale(s);
+}
+function eachCoord(geom, fn) {
+  if (!geom) return;
+  const walk = (c) => (typeof c[0] === 'number' ? fn(c) : c.forEach(walk));
+  if (geom.type === 'GeometryCollection') geom.geometries.forEach(g => eachCoord(g, fn)); else walk(geom.coordinates);
+}
+function ringToPts(ring, proj) {
+  const out = [];
+  for (const c of ring) {
+    const p = proj(c); if (!p) continue;
+    const last = out[out.length - 1];
+    if (!last || Math.abs(last[0] - p[0]) > 1e-4 || Math.abs(last[1] - p[1]) > 1e-4) out.push(p);
+  }
+  if (out.length > 1) { const a = out[0], b = out[out.length - 1]; if (Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4) out.pop(); }
+  return out;
+}
+function pushRing(segs, pts, y, closed = true) {
+  const n = pts.length; const m = closed ? n : n - 1;
+  for (let i = 0; i < m; i++) { const a = pts[i], b = pts[(i + 1) % n]; segs.push(a[0], y, a[1], b[0], y, b[1]); }
+}
+const toV3 = (proj, lnglat, y = 0) => { const p = proj(lnglat); return new THREE.Vector3(p[0], y, p[1]); };
+function rampColor(t) {
+  const r = THEME.ramp, x = Math.min(Math.max(t, 0), 1) * (r.length - 1), i = Math.min(Math.floor(x), r.length - 2);
+  return new THREE.Color(r[i]).lerp(new THREE.Color(r[i + 1]), x - i);
+}
+
+/** Inject a radial scan band into MeshStandardMaterial emissive. */
+function patchScan(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = U.time; sh.uniforms.uScanR = U.scanR; sh.uniforms.uScanColor = U.scanColor;
+    sh.vertexShader = 'varying vec3 vScanW;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvScanW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform float uTime; uniform float uScanR; uniform vec3 uScanColor; varying vec3 vScanW;\n' +
+      sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float sd = length(vScanW.xz); float sr = mod(uTime * ${CONFIG.scanSpeed.toFixed(1)}, uScanR);
+        float sb = smoothstep(sr - 7.0, sr, sd) * (1.0 - smoothstep(sr, sr + 0.5, sd));
+        totalEmissiveRadiance += uScanColor * sb * 0.9;`);
+  };
+}
+
+function makeSideMaterial(height) {
+  const glow = THEME.border.glow || THEME.border.color;
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: {
+      uBottom: { value: new THREE.Color(THEME.land.side) }, uTop: { value: new THREE.Color(glow) },
+      uH: { value: height }, uOpacity: { value: Math.max(THEME.land.opacity ?? 1, 0.6) }, uRim: { value: isLight() ? 0.25 : 0.9 },
+      uTime: U.time, uScanR: U.scanR, uScan: U.scanColor,
+    },
+    vertexShader: `varying float vH; varying vec3 vW; uniform float uH;
+      void main(){ vH = clamp(position.y / max(uH, 1e-4), 0.0, 1.0); vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `varying float vH; varying vec3 vW; uniform vec3 uBottom, uTop, uScan; uniform float uOpacity, uRim, uTime, uScanR;
+      void main(){
+        vec3 c = mix(uBottom, uTop, pow(max(vH, 1e-4), 2.2) * 0.65);
+        c += uTop * smoothstep(0.82, 1.0, vH) * uRim;
+        float d = length(vW.xz); float r = mod(uTime * ${CONFIG.scanSpeed.toFixed(1)}, uScanR);
+        c += uScan * smoothstep(r - 7.0, r, d) * (1.0 - smoothstep(r, r + 0.5, d)) * 0.8;
+        gl_FragColor = vec4(c, uOpacity);
+      }`,
+  });
+}
+
+function buildRegion(f, proj, value, t, rank) {
+  const p = f.properties || {};
+  const h = CONFIG.baseDepth + t * CONFIG.valueDepth;
+  const g = f.geometry;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+  const shapes = [], segs = [];
+  for (const poly of polys) {
+    const rings = poly.map(r => ringToPts(r, proj));
+    if (!rings[0] || rings[0].length < 3) continue;
+    const shape = new THREE.Shape(rings[0].map(([x, y]) => new THREE.Vector2(x, -y)));
+    for (let i = 1; i < rings.length; i++) if (rings[i].length >= 3) shape.holes.push(new THREE.Path(rings[i].map(([x, y]) => new THREE.Vector2(x, -y))));
+    shapes.push(shape);
+    rings.forEach(r => pushRing(segs, r, h + 0.03));
+  }
+  if (!shapes.length) return null;
+
+  const geo = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 1 });
+  geo.rotateX(-Math.PI / 2); // shape(x,-y) extruded along +Z → x right, y up, z = projected y (south)
+  const color = rampColor(t);
+  const baseEmissive = color.clone().multiplyScalar(isLight() ? 0.04 : 0.1);
+  const topMat = new THREE.MeshStandardMaterial({
+    color, emissive: baseEmissive.clone(), metalness: THEME.land.metalness ?? 0.2, roughness: THEME.land.roughness ?? 0.6,
+    transparent: (THEME.land.opacity ?? 1) < 1, opacity: Math.max(THEME.land.opacity ?? 1, 0.6),
+  });
+  patchScan(topMat);
+  const sideMat = makeSideMaterial(h);
+  const mesh = new THREE.Mesh(geo, [topMat, sideMat]);
+
+  const lineGeo = new LineSegmentsGeometry().setPositions(segs);
+  const borderMat = new LineMaterial({ color: THEME.border.color, linewidth: (THEME.border.width || 1) * 1.1, transparent: true, opacity: 0.95 });
+  const border = new LineSegments2(lineGeo, borderMat);
+  const group = new THREE.Group();
+  group.add(mesh, border);
+  if (THEME.border.glow && !isLight()) {
+    const glowMat = new LineMaterial({ color: THEME.border.glow, linewidth: 5, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending });
+    group.add(new LineSegments2(lineGeo, glowMat));
+  }
+
+  const c = p.centroid || p.center;
+  const centroid = c ? toV3(proj, c, h) : new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3()).setY(h);
+  const el = document.createElement('div'); el.className = 'rlabel'; el.textContent = shortName(p.name);
+  const label = new CSS2DObject(el); label.position.copy(centroid).setY(h + 0.4); group.add(label);
+
+  const region = { feature: f, name: p.name, short: shortName(p.name), value, t, rank, h, group, mesh, topMat, sideMat, borderMat, label, el,
+    centroid, color, baseEmissive, k: 0, appear: 0, drillable: (p.childrenNum ?? 0) > 0 && p.level !== 'district' };
+  mesh.userData.region = region;
+  return region;
+}
+
+function buildLinesOnly(f, proj, color, y = 0.05) {
+  const segs = [];
+  const g = f.geometry;
+  const lists = g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() :
+    g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+  for (const line of lists) { const pts = ringToPts(line, proj); if (pts.length > 1) pushRing(segs, pts, y, g.type.includes('Polygon')); }
+  if (!segs.length) return null;
+  return new LineSegments2(new LineSegmentsGeometry().setPositions(segs), new LineMaterial({ color, linewidth: 1.4, transparent: true, opacity: 0.85 }));
+}
+
+function surfaceAt(x, z) {
+  raycaster.set(new THREE.Vector3(x, 200, z), new THREE.Vector3(0, -1, 0));
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  return hit ? { y: hit.point.y, region: hit.object.userData.region } : { y: 0.2, region: null };
+}
+
+const rippleGeo = new THREE.PlaneGeometry(1, 1);
+const pillarGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 16, 1, true).translate(0, 0.5, 0);
+function makeRipple(color, offset) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: blendMode(), side: THREE.DoubleSide,
+    uniforms: { uTime: U.time, uColor: { value: new THREE.Color(color) }, uOffset: { value: offset }, uAlpha: U.flyAlpha },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uTime, uOffset, uAlpha;
+      void main(){
+        float r = length(vUv - 0.5) * 2.0; float a = 0.0;
+        for (int i = 0; i < 3; i++) { float t = fract(uTime * 0.55 + uOffset + float(i) / 3.0);
+          a += smoothstep(t - 0.08, t, r) * (1.0 - smoothstep(t, t + 0.025, r)) * (1.0 - t); }
+        a += (1.0 - smoothstep(0.0, 0.14, r)) * 0.9 + (1.0 - smoothstep(0.12, 0.16, abs(r - 0.18))) * 0.0;
+        if (r > 1.0) discard;
+        gl_FragColor = vec4(uColor * 1.6, a * uAlpha);
+      }`,
+  });
+}
+function makePillarMat(color) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: blendMode(), side: THREE.DoubleSide,
+    uniforms: { uColor: { value: new THREE.Color(color) }, uAlpha: U.flyAlpha },
+    vertexShader: `varying float vY; void main(){ vY = uv.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `varying float vY; uniform vec3 uColor; uniform float uAlpha; void main(){ float f = clamp(1.0 - vY, 0.0, 1.0); gl_FragColor = vec4(uColor * 1.15, pow(max(f, 1e-4), 1.6) * step(1e-4, f) * 0.85 * uAlpha); }`,
+  });
+}
+
+function buildFlylines(parent, hub, dests) {
+  flylines = [];
+  const group = new THREE.Group(); group.name = 'flylines'; parent.add(group);
+  const r = seeded('fly' + (currentLevel?.adcode ?? ''));
+  const headGeo = new THREE.SphereGeometry(0.3, 16, 12);
+  dests.forEach((d, i) => {
+    const color = THEME.accent[i % THEME.accent.length];
+    const start = hub.pos.clone(), end = d.pos.clone();
+    const dist = start.distanceTo(end);
+    const mid = start.clone().lerp(end, 0.5); mid.y += 3 + dist * 0.33;
+    const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: blendMode(),
+      uniforms: { uTime: U.time, uAlpha: U.flyAlpha, uColor: { value: new THREE.Color(color) }, uSpeed: { value: 0.28 + r() * 0.18 }, uOffset: { value: r() }, uLen: { value: 0.3 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uTime, uSpeed, uOffset, uLen, uAlpha;
+        void main(){
+          float head = fract(uTime * uSpeed + uOffset); float d = head - vUv.x;
+          float trail = (d >= 0.0 && d < uLen) ? pow(max(1.0 - d / uLen, 1e-4), 2.5) : 0.0;
+          float base = 0.32;
+          gl_FragColor = vec4(uColor * (0.75 + trail * 1.8), (base + trail) * uAlpha);
+        }`,
+    });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 128, 0.14, 8, false), mat);
+    const headMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(isLight() ? 1 : 1.6), transparent: true, opacity: 0, depthWrite: false });
+    const headMesh = new THREE.Mesh(headGeo, headMat);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color, transparent: true, opacity: 0, depthWrite: false, blending: blendMode() }));
+    halo.scale.setScalar(2.2); headMesh.add(halo);
+    group.add(tube, headMesh);
+    flylines.push({ ...d, curve, mat, head: headMesh, halo, color });
+  });
+  return group;
+}
+
+function buildMap(level, { animate = true } = {}) {
+  if (mapRoot) disposeObject(mapRoot);
+  mapRoot = new THREE.Group(); mapRoot.name = 'map'; scene.add(mapRoot);
+  regions = []; meshes = []; flylines = [];
+  const proj = makeProjection(level);
+  level.proj = proj;
+
+  const land = level.fc.features.filter(f => !isJD(f) && f.geometry);
+  const values = land.map(valueOf);
+  const vmin = Math.min(...values), vmax = Math.max(...values);
+  const order = values.map((v, i) => i).sort((a, b) => values[b] - values[a]);
+  const rankOf = new Map(order.map((idx, r) => [idx, r + 1]));
+  land.forEach((f, i) => {
+    const t = vmax > vmin ? (values[i] - vmin) / (vmax - vmin) : 0.5;
+    const reg = buildRegion(f, proj, values[i], t, rankOf.get(i));
+    if (reg) { regions.push(reg); meshes.push(reg.mesh); mapRoot.add(reg.group); }
+  });
+  // South China Sea dashed box etc. → lines only, never extruded or joined with values.
+  level.fc.features.filter(isJD).forEach(f => { const l = buildLinesOnly(f, proj, THEME.border.color); if (l) mapRoot.add(l); });
+  level.stats = { vmin, vmax, total: values.reduce((a, b) => a + b, 0), count: regions.length };
+
+  // Map extent → scan radius + home view
+  mapRoot.updateMatrixWorld(true);
+  const box = new THREE.Box3(); meshes.forEach(m => box.expandByObject(m));
+  level.box = box;
+  const size = box.getSize(new THREE.Vector3());
+  U.scanR.value = Math.max(size.x, size.z) * 0.9;
+  rings.forEach(r => r.position.set(box.getCenter(new THREE.Vector3()).x, -0.5, box.getCenter(new THREE.Vector3()).z));
+
+  // Fly lines: hub → destinations (national: CONFIG; province: capital → child centers)
+  let hub, dests;
+  if (level.isChina) {
+    const hp = toV3(proj, CONFIG.hub.lnglat); hub = { name: CONFIG.hub.name, pos: hp };
+    dests = CONFIG.destinations.map(d => ({ name: d.name, pos: toV3(proj, d.lnglat), value: d.value ?? Math.round(200 + seeded('od' + d.name)() * 1800) }));
+  } else {
+    const pc = level.parent?.properties?.center;
+    const sorted = [...regions].sort((a, b) => b.value - a.value);
+    const hubPos = pc ? toV3(proj, pc) : sorted[0].centroid.clone();
+    hub = { name: pc ? shortName(level.name) + '中心' : sorted[0].short, pos: hubPos };
+    dests = sorted.map(r => ({ name: r.short, pos: toV3(proj, r.feature.properties.center || r.feature.properties.centroid || [0, 0]), value: Math.round(r.value * 0.12) }))
+      .filter(d => d.pos.distanceTo(hubPos) > 2 && isFinite(d.pos.x)).slice(0, CONFIG.maxChildFlows);
+    if (!(level.parent?.properties?.center)) dests.forEach(d => { if (!isFinite(d.pos.x)) d.pos.set(0, 0, 0); });
+  }
+  const hs = surfaceAt(hub.pos.x, hub.pos.z); hub.pos.y = hs.y + 0.05;
+  dests.forEach(d => { const s = surfaceAt(d.pos.x, d.pos.z); d.pos.y = s.y + 0.05; d.region = s.region; });
+  level.hub = hub; level.dests = dests;
+  const fly = buildFlylines(mapRoot, hub, dests);
+  fly.visible = $('tgFly').classList.contains('on');
+
+  // ripples + pillars, parented to region group so they rise/lift with it
+  const vmaxFlow = Math.max(...dests.map(d => d.value), 1);
+  const addMarker = (pos, region, color, scale, pillarH, offset) => {
+    const parent = region ? region.group : mapRoot;
+    const rip = new THREE.Mesh(rippleGeo, makeRipple(color, offset)); rip.rotation.x = -Math.PI / 2; rip.position.copy(pos); rip.scale.setScalar(scale); parent.add(rip);
+    if (pillarH > 0) { const pil = new THREE.Mesh(pillarGeo, makePillarMat(color)); pil.position.copy(pos); pil.scale.set(1, pillarH, 1); parent.add(pil); }
+  };
+  dests.forEach((d, i) => addMarker(d.pos, d.region, THEME.accent[i % THEME.accent.length], 3.6, 2 + (d.value / vmaxFlow) * 7, i * 0.13));
+  addMarker(hub.pos, hs.region, THEME.highlight, 7, 10, 0);
+  const hubEl = document.createElement('div'); hubEl.className = 'hublabel'; hubEl.textContent = '◆ ' + hub.name;
+  const hubLabel = new CSS2DObject(hubEl); hubLabel.position.copy(hub.pos).setY(hub.pos.y + 10.5); mapRoot.add(hubLabel);
+
+  // rise-in animation
+  regions.forEach((r, i) => { r.appear = animate ? -i * 0.025 : 1; r.group.scale.y = animate ? 0.001 : 1; });
+  U.flyAlpha.value = animate ? 0 : 1;
+  setLabelsVisible($('tgLabels').classList.contains('on'));
+}
+
+function disposeObject(root) {
+  const css = []; root.traverse(o => { if (o.isCSS2DObject) css.push(o); });
+  css.forEach(o => o.removeFromParent()); // fires 'removed' → CSS2DObject removes its DOM element
+  root.traverse(o => {
+    if (o.geometry && o.geometry !== rippleGeo && o.geometry !== pillarGeo) o.geometry.dispose();
+    const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach(x => x.dispose());
+  });
+  root.removeFromParent();
+}
+
+/* =============================================================================
+ * UI PANELS
+ * ===========================================================================*/
+function countUp(el, to, suffix = '') {
+  const from = 0, t0 = performance.now(), dur = 1200;
+  const step = (now) => { const k = Math.min((now - t0) / dur, 1), e = 1 - Math.pow(1 - k, 3); el.innerHTML = fmt(from + (to - from) * e) + suffix; if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+function updatePanels(level) {
+  const s = level.stats, sorted = [...regions].sort((a, b) => b.value - a.value);
+  $('title').textContent = (level.isChina ? '全国' : level.name) + CONFIG.title;
+  countUp($('kTotal'), s.total); countUp($('kCount'), s.count, '<small>个</small>');
+  countUp($('kAvg'), s.total / Math.max(s.count, 1)); countUp($('kFlows'), level.dests.length, '<small>条</small>');
+  $('kTop').textContent = sorted[0] ? `${sorted[0].name} · ${fmt(sorted[0].value)} ${CONFIG.metric.unit}` : '-';
+  $('metricName').textContent = `${CONFIG.metric.name} · ${CONFIG.metric.unit}`;
+  $('legendTitle').textContent = `${CONFIG.metric.name}（${CONFIG.metric.unit}）`;
+  $('hubName').textContent = '枢纽：' + level.hub.name;
+  $('flowList').innerHTML = [...flylines].sort((a, b) => b.value - a.value).slice(0, 7)
+    .map(f => `<li><span class="dot" style="color:${f.color}"></span>${level.hub.name} → ${f.name}<span class="fv">${fmt(f.value)}</span></li>`).join('');
+  const top = sorted.slice(0, 10), max = top[0]?.value || 1;
+  $('rankList').innerHTML = top.map((r, i) => `<li data-i="${regions.indexOf(r)}"><span class="rk">${String(i + 1).padStart(2, '0')}</span><span class="nm">${r.short}</span>
+    <span class="bar"><i style="width:${(r.value / max * 100).toFixed(1)}%;background:linear-gradient(90deg,${THEME.ramp[1]},#${r.color.getHexString(THREE.SRGBColorSpace)})"></i></span><span class="val">${fmt(r.value)}</span></li>`).join('');
+  const ticks = THEME.ramp.map((_, i) => fmt(s.vmin + (s.vmax - s.vmin) * i / (THEME.ramp.length - 1)));
+  $('legendTicks').innerHTML = ticks.map(t => `<span>${t}</span>`).join('');
+  $('crumbs').innerHTML = levelStack.map((l, i) => i === levelStack.length - 1 ? `<b>${l.name}</b>` : l.name).join(' / ');
+  $('backBtn').style.display = levelStack.length > 1 ? 'inline-block' : 'none';
+}
+
+function applyCSSTheme() {
+  const root = document.documentElement.style, light = isLight();
+  const bg0 = new THREE.Color(THEME.backgroundGradient?.[0] || THEME.background);
+  const rgba = (c, a) => `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},${a})`;
+  const toS = (hex) => { const c = new THREE.Color(hex); c.convertLinearToSRGB(); return c; };
+  root.setProperty('--text', THEME.font.color);
+  root.setProperty('--accent', THEME.accent[0]);
+  root.setProperty('--border', THEME.border.color);
+  root.setProperty('--hl', THEME.highlight);
+  root.setProperty('--panel-bg', light ? 'rgba(255,255,255,.62)' : rgba(toS(bg0), 0.5));
+  root.setProperty('--panel-line', rgba(toS(THEME.border.color), light ? 0.45 : 0.35));
+  root.setProperty('--muted', rgba(toS(THEME.font.color), 0.62));
+  root.setProperty('--ramp', `linear-gradient(90deg,${THEME.ramp.join(',')})`);
+  root.setProperty('--font', THEME.font.family + ",'PingFang SC','Microsoft YaHei',sans-serif");
+  document.body.style.background = THEME.background;
+  document.body.classList.toggle('light-ui', light);
+}
+
+function buildThemeChips() {
+  $('themeChips').innerHTML = Object.entries(THEMES).map(([k, t]) =>
+    `<button class="chip ${k === themeKey ? 'on' : ''}" data-k="${k}"><i style="background:linear-gradient(135deg,${t.border.color},${t.ramp[1]})"></i>${t.label}</button>`).join('');
+}
+
+function applyTheme(key, { rebuild = true } = {}) {
+  themeKey = key; THEME = THEMES[key]; localStorage.setItem('3dmap-theme', key);
+  applyCSSTheme(); buildThemeChips();
+  ambient.color.set(THEME.lights.ambient[0]); ambient.intensity = THEME.lights.ambient[1] * 0.9;
+  dirLight.color.set(THEME.lights.directional[0]); dirLight.intensity = THEME.lights.directional[1] * 1.2;
+  rimLight.color.set(THEME.border.glow || THEME.highlight); rimLight.intensity = isLight() ? 0 : 160;
+  const b = THEME.postfx?.bloom;
+  bloomPass.enabled = !!b;
+  // Theme bloom values are hints: threshold is raised so only lines/heads/ripples (HDR > 1) bloom, not the lit land.
+  if (b) { bloomPass.strength = b.strength * 0.9; bloomPass.radius = b.radius; bloomPass.threshold = Math.max(b.threshold, 0.62); }
+  U.scanColor.value.set(THEME.highlight).multiplyScalar(isLight() ? 0.5 : 1);
+  buildDecor();
+  if (rebuild && currentLevel) { buildMap(currentLevel, { animate: false }); updatePanels(currentLevel); }
+}
+
+/* =============================================================================
+ * INTERACTION
+ * ===========================================================================*/
+const pointer = new THREE.Vector2(), mouse = { x: 0, y: 0 };
+let hovered = null, tourFocus = null, needsPick = false, downAt = null, busy = false;
+const tooltip = $('tooltip');
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  mouse.x = e.clientX; mouse.y = e.clientY; needsPick = true;
+});
+renderer.domElement.addEventListener('pointerleave', () => { hovered = null; needsPick = false; if (!tourFocus) hideTooltip(); });
+renderer.domElement.addEventListener('pointerdown', (e) => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  if (hovered) hovered.drillable ? drillDown(hovered) : focusRegion(hovered);
+});
+
+function pick() {
+  needsPick = false;
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  hovered = hit ? hit.object.userData.region : null;
+  renderer.domElement.style.cursor = hovered ? 'pointer' : 'grab';
+  if (hovered) showTooltip(hovered, mouse.x, mouse.y, false);
+  else if (!tourFocus) hideTooltip();
+}
+function tooltipHTML(r) {
+  const s = currentLevel.stats;
+  return `<div class="tt-name">${r.name}</div>
+    <div class="tt-row"><span>${CONFIG.metric.name}</span><b>${fmt(r.value)} ${CONFIG.metric.unit}</b></div>
+    <div class="tt-row"><span>排名</span><b>第 ${r.rank} / ${s.count}</b></div>
+    <div class="tt-row"><span>占比</span><b>${(r.value / s.total * 100).toFixed(1)}%</b></div>
+    ${r.drillable ? '<div class="tt-hint">▸ 点击下钻查看下级区域</div>' : ''}`;
+}
+function showTooltip(r, x, y, tour) {
+  if (tooltip.dataset.r !== r.name || tooltip.classList.contains('tour') !== tour) { tooltip.innerHTML = tooltipHTML(r); tooltip.dataset.r = r.name; }
+  tooltip.classList.toggle('tour', tour);
+  tooltip.style.left = x + 'px'; tooltip.style.top = y + 'px'; tooltip.classList.add('show');
+}
+function hideTooltip() { tooltip.classList.remove('show'); tooltip.dataset.r = ''; }
+
+// ---- camera tween ----
+const tweens = new Set();
+const easeInOutCubic = (k) => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+let camTween = null;
+function flyTo(pos, target, dur = 1.6) {
+  if (camTween) tweens.delete(camTween);
+  const p0 = camera.position.clone(), t0 = controls.target.clone();
+  camTween = { t: 0, dur, update: (k) => { camera.position.lerpVectors(p0, pos, k); controls.target.lerpVectors(t0, target, k); } };
+  tweens.add(camTween);
+}
+function updateTweens(dt) {
+  for (const tw of tweens) { tw.t = Math.min(tw.t + dt / tw.dur, 1); tw.update(easeInOutCubic(tw.t)); if (tw.t >= 1) tweens.delete(tw); }
+}
+function homeView(level) {
+  const c = level.box.getCenter(new THREE.Vector3()), s = level.box.getSize(new THREE.Vector3());
+  const aspect = innerWidth / innerHeight;
+  const D = Math.max(s.x / Math.min(aspect, 1.8) * 1.9, s.z * 1.3);
+  return { pos: new THREE.Vector3(c.x, D * 0.74, c.z + D * 0.68), target: new THREE.Vector3(c.x, 0, c.z) };
+}
+function flyHome(dur = 1.8) { const v = homeView(currentLevel); flyTo(v.pos, v.target, dur); }
+function focusRegion(r) {
+  tourFocus = r;
+  const off = new THREE.Vector3(0, 46, 44);
+  flyTo(r.centroid.clone().add(off), r.centroid.clone().setY(0), 1.6);
+  $('rankList').querySelectorAll('li').forEach(li => li.classList.toggle('on', +li.dataset.i === regions.indexOf(r)));
+}
+
+// ---- drill-down ----
+async function enterLevel(level, { animate = true } = {}) {
+  currentLevel = level; tourFocus = null; hovered = null; hideTooltip(); tourIdx = 0; tourClock = 0;
+  animate = animate && CONFIG.introAnimation;
+  buildMap(level, { animate }); updatePanels(level);
+  const v = homeView(level);
+  if (animate) { camera.position.copy(v.pos.clone().multiplyScalar(1.35)); flyTo(v.pos, v.target, 2.0); }
+  else { camera.position.copy(v.pos); controls.target.copy(v.target); }
+}
+async function drillDown(r) {
+  if (busy || !r.drillable) return;
+  const p = r.feature.properties; busy = true;
+  const mini = $('mini'); mini.textContent = `正在加载 ${p.name} 下级区域…`; mini.classList.add('show');
+  try {
+    const fc = await fetchJSON(`${CONFIG.geoBase}${p.adcode}_full.json`);
+    const level = { fc, adcode: p.adcode, name: p.name, isChina: false, parent: r.feature };
+    levelStack.push(level); await enterLevel(level);
+  } catch (e) { toast(`${p.name} 数据加载失败：${e.message}`); }
+  finally { busy = false; mini.classList.remove('show'); }
+}
+function drillUp() {
+  if (levelStack.length < 2 || busy) return;
+  levelStack.pop(); enterLevel(levelStack[levelStack.length - 1]);
+}
+$('backBtn').onclick = drillUp;
+addEventListener('keydown', (e) => { if (e.key === 'Escape') drillUp(); });
+$('rankList').addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) { setTour(false); focusRegion(regions[+li.dataset.i]); } });
+
+// ---- toggles ----
+let tourOn = false, tourIdx = 0, tourClock = 0;
+function setTour(on) {
+  tourOn = on; $('tgTour').classList.toggle('on', on); tourClock = CONFIG.tourInterval; tourIdx = 0;
+  if (!on) { tourFocus = null; hideTooltip(); flyHome(1.4); $('rankList').querySelectorAll('li').forEach(li => li.classList.remove('on')); }
+}
+function setLabelsVisible(v) { regions.forEach(r => { r.label.visible = v; }); }
+$('tgRotate').onclick = (e) => { controls.autoRotate = e.currentTarget.classList.toggle('on'); };
+$('tgTour').onclick = () => setTour(!tourOn);
+$('tgLabels').onclick = (e) => setLabelsVisible(e.currentTarget.classList.toggle('on'));
+$('tgFly').onclick = (e) => { const on = e.currentTarget.classList.toggle('on'); const g = mapRoot?.getObjectByName('flylines'); if (g) g.visible = on; };
+$('themeChips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b && b.dataset.k !== themeKey) applyTheme(b.dataset.k); });
+
+// ---- loading / error / file fallback ----
+function showError(msg) { $('loading').classList.add('hide'); $('errMsg').textContent = msg; $('error').classList.add('show'); }
+let toastTimer;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200); }
+async function loadRoot() {
+  $('error').classList.remove('show'); $('loading').classList.remove('hide');
+  const url = `${CONFIG.geoBase}${CONFIG.rootAdcode}_full.json`; $('loadingUrl').textContent = url;
+  try {
+    const fc = await fetchJSON(url);
+    const level = { fc, adcode: CONFIG.rootAdcode, name: CONFIG.rootName, isChina: CONFIG.rootAdcode === 100000, parent: null };
+    levelStack = [level]; await enterLevel(level);
+    $('loading').classList.add('hide');
+    const drill = regions.find(r => String(r.feature.properties.adcode) === QS.get('drill'));
+    if (drill) await drillDown(drill);
+  } catch (e) {
+    console.warn('[3dmap] GeoJSON load failed:', e);
+    showError(`无法获取 ${url}（${e.message}）。可能是网络或跨域限制，请重试，或加载本地 GeoJSON 文件。`);
+  }
+}
+function loadGeoJSONText(text, fileName) {
+  try {
+    let json = JSON.parse(text);
+    if (json.type === 'Topology') throw new Error('检测到 TopoJSON，请先转换为 GeoJSON');
+    if (json.type === 'Feature') json = { type: 'FeatureCollection', features: [json] };
+    if (!Array.isArray(json.features) || !json.features.length) throw new Error('不是有效的 GeoJSON FeatureCollection');
+    json.features.forEach((f, i) => { f.properties = f.properties || {}; f.properties.name = f.properties.name || `区域 ${i + 1}`; });
+    const isChina = json.features.some(f => +f.properties.adcode === 110000) && json.features.length > 30;
+    const level = { fc: json, adcode: 'file', name: fileName.replace(/\.(geo)?json$/i, ''), isChina, parent: null };
+    levelStack = [level]; $('error').classList.remove('show'); $('loading').classList.add('hide');
+    enterLevel(level);
+  } catch (e) { toast('文件解析失败：' + e.message); }
+}
+$('retryBtn').onclick = loadRoot;
+$('fileInput').onchange = async (e) => { const f = e.target.files[0]; if (f) loadGeoJSONText(await f.text(), f.name); };
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; $('dropHint').classList.add('show'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('dropHint').classList.remove('show'); } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+  e.preventDefault(); dragDepth = 0; $('dropHint').classList.remove('show');
+  const f = e.dataTransfer.files[0]; if (f) loadGeoJSONText(await f.text(), f.name);
+});
+
+/* =============================================================================
+ * ANIMATE
+ * ===========================================================================*/
+const hlColor = new THREE.Color(), tmpC = new THREE.Color(), tmpV = new THREE.Vector3();
+let last = performance.now(), elapsed = CONFIG.introAnimation ? 0 : 2.2, rafId = null;
+function loop(now) {
+  rafId = requestAnimationFrame(loop);
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.1)); last = now; elapsed += dt;
+  U.time.value = elapsed;
+  updateTweens(dt);
+  controls.update(dt);
+
+  hlColor.set(THEME.highlight);
+  let allUp = true;
+  for (const r of regions) {
+    if (r.appear < 1) { r.appear = Math.min(r.appear + dt * 1.4, 1); const k = Math.max(r.appear, 0); r.group.scale.y = Math.max(0.001, 1 - Math.pow(1 - k, 3)); allUp = false; }
+    const target = (r === hovered || r === tourFocus) ? 1 : 0;
+    r.k += (target - r.k) * Math.min(1, dt * 10);
+    r.group.position.y = r.k * 1.2;
+    r.topMat.emissive.copy(r.baseEmissive).lerp(hlColor, r.k * 0.55);
+    r.borderMat.color.set(THEME.border.color).lerp(hlColor, r.k);
+    r.sideMat.uniforms.uTop.value.set(THEME.border.glow || THEME.border.color).lerp(hlColor, r.k);
+    const on = target === 1; if (r.el.classList.contains('on') !== on) r.el.classList.toggle('on', on);
+  }
+  if (allUp && U.flyAlpha.value < 1) U.flyAlpha.value = Math.min(1, U.flyAlpha.value + dt * 1.5);
+
+  for (const f of flylines) {
+    const t = (elapsed * f.mat.uniforms.uSpeed.value + f.mat.uniforms.uOffset.value) % 1;
+    f.curve.getPointAt(t, f.head.position);
+    f.head.material.opacity = U.flyAlpha.value; f.halo.material.opacity = U.flyAlpha.value * 0.55;
+  }
+  if (particles) {
+    const a = particles.geometry.attributes.position;
+    for (let i = 0; i < a.count; i++) { let y = a.getY(i) + dt * (1.5 + (i % 7) * 0.4); if (y > 40) y = 0; a.setY(i, y); }
+    a.needsUpdate = true;
+  }
+  rings.forEach((r, i) => { r.rotation.z += dt * (i % 2 ? -0.08 : 0.05); });
+  const stars = decor?.getObjectByName('stars'); if (stars) stars.rotation.y += dt * 0.004;
+
+  if (needsPick) pick();
+  if (tourOn && regions.length) {
+    tourClock += dt;
+    if (tourClock >= CONFIG.tourInterval) {
+      tourClock = 0;
+      const top = [...regions].sort((a, b) => b.value - a.value).slice(0, 10);
+      focusRegion(top[tourIdx++ % top.length]);
+    }
+  }
+  if (tourFocus && !hovered) {
+    tmpV.copy(tourFocus.centroid).setY(tourFocus.h * tourFocus.group.scale.y + tourFocus.group.position.y).project(camera);
+    showTooltip(tourFocus, (tmpV.x + 1) / 2 * innerWidth, (1 - tmpV.y) / 2 * innerHeight, true);
+  }
+
+  bloomPass.enabled ? composer.render() : renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cancelAnimationFrame(rafId); rafId = null; }
+  else if (!rafId) { last = performance.now(); rafId = requestAnimationFrame(loop); }
+});
+addEventListener('resize', () => {
+  const w = innerWidth, h = innerHeight;
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(PR()); renderer.setSize(w, h);
+  composer.setPixelRatio(PR()); composer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+});
+setInterval(() => { $('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false }); }, 1000);
+$('clock').textContent = new Date().toLocaleString('zh-CN', { hour12: false });
+if (new URLSearchParams(location.search).has('debug')) setInterval(() => {
+  document.title = `dbg t=${elapsed.toFixed(1)} fly=${U.flyAlpha.value.toFixed(2)} regions=${regions.length} lines=${flylines.length} appear=${regions.map(r => r.appear.toFixed(1)).slice(0, 3)} ${renderer.info.render.calls}calls`;
+}, 500);
+
+/* ---- boot ---- */
+applyTheme(themeKey, { rebuild: false });
+rafId = requestAnimationFrame(loop);
+loadRoot();
+</script>
+</body>
+</html>
