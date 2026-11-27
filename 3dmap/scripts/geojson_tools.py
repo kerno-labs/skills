@@ -107,12 +107,15 @@ def bbox_of(geoms):
 
 
 def ring_area_centroid(ring):
-    """Signed area and centroid of a ring (planar, lon/lat degrees)."""
+    """Signed area and centroid of a ring (planar, lon/lat degrees; works for closed or unclosed rings)."""
     a = cx = cy = 0.0
     n = len(ring)
-    for i in range(n - 1):
+    if n < 3:
+        return 0.0, None
+    for i in range(n):
+        j = (i + 1) % n
         x0, y0 = ring[i][0], ring[i][1]
-        x1, y1 = ring[i + 1][0], ring[i + 1][1]
+        x1, y1 = ring[j][0], ring[j][1]
         cross = x0 * y1 - x1 * y0
         a += cross
         cx += (x0 + x1) * cross
@@ -185,16 +188,21 @@ def douglas_peucker(points, tol):
 
 def simplify_ring(ring, tol, closed):
     if closed:
-        if len(ring) < 5:
-            return ring
+        pts = list(ring)
+        if pts and (pts[0][0] != pts[-1][0] or pts[0][1] != pts[-1][1]):
+            pts.append(pts[0])
+        if len(pts) < 5:
+            return pts
         # split closed ring at the farthest point from the start so both halves are open polylines
-        start = ring[0]
-        far = max(range(len(ring)), key=lambda i: (ring[i][0] - start[0]) ** 2 + (ring[i][1] - start[1]) ** 2)
-        a = douglas_peucker(ring[: far + 1], tol)
-        b = douglas_peucker(ring[far:], tol)
+        start = pts[0]
+        far = max(range(len(pts)), key=lambda i: (pts[i][0] - start[0]) ** 2 + (pts[i][1] - start[1]) ** 2)
+        if far == 0 or far == len(pts) - 1:
+            return [pts[0], pts[len(pts) // 3], pts[2 * len(pts) // 3], pts[0]]
+        a = douglas_peucker(pts[: far + 1], tol)
+        b = douglas_peucker(pts[far:], tol)
         out = a[:-1] + b
         if len(out) < 4:  # degenerate -> keep a minimal triangle
-            return ring if len(ring) <= 4 else [ring[0], ring[len(ring) // 3], ring[2 * len(ring) // 3], ring[0]]
+            return [pts[0], pts[len(pts) // 3], pts[2 * len(pts) // 3], pts[0]]
         return out
     return douglas_peucker(ring, tol)
 
@@ -226,14 +234,15 @@ _ETHNIC = re.compile(r"(壮族|回族|维吾尔|藏族|蒙古族|朝鲜族|土�
 
 
 def norm_name(s):
-    s = (s or "").strip()
+    orig = (s or "").strip()
+    s = orig
     prev = None
     while prev != s:
         prev = s
         s = _SUFFIX.sub("", s)
     s = _ETHNIC.sub("", s)
     s = _SUFFIX.sub("", s)
-    return s or (prev or "")
+    return s or orig
 
 # ----------------------------------------------------------------------------- commands
 
@@ -347,12 +356,17 @@ def cmd_join(a):
         sys.exit(f"error: CSV has no column '{csv_key}' (header: {list(rows[0].keys())}); use --csv-key")
     if a.field not in rows[0]:
         sys.exit(f"error: CSV has no column '{a.field}'")
-    exact, fuzzy = {}, {}
+    exact, fuzzy, collisions = {}, {}, set()
     for r in rows:
         k = str(r[csv_key]).strip()
         exact[k] = r
         if a.key == "name":
-            fuzzy[norm_name(k)] = r
+            nk = norm_name(k)
+            if nk in fuzzy and str(fuzzy[nk][csv_key]).strip() != k:
+                collisions.add(nk)
+            fuzzy[nk] = r
+    if collisions:
+        print(f"warning: ambiguous normalized names in CSV (consider --key adcode): {', '.join(sorted(collisions))}", file=sys.stderr)
     matched, unmatched = 0, []
     used = set()
     for f in features_of(gj):

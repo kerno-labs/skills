@@ -353,7 +353,8 @@ const THEMES = {
   },
 };
 const QS = new URLSearchParams(location.search);   // deep links: ?theme=cyberpunk&drill=440000
-let themeKey = [QS.get('theme'), localStorage.getItem('3dmap-theme')].find(k => k && THEMES[k]) || CONFIG.defaultTheme;
+const getStoredTheme = () => { try { return localStorage.getItem('3dmap-theme'); } catch (_) { return null; } };
+let themeKey = [QS.get('theme'), getStoredTheme()].find(k => k && THEMES[k]) || CONFIG.defaultTheme;
 let THEME = THEMES[themeKey];
 const isLightTheme = (t) => new THREE.Color(t.background).getHSL({}).l > 0.5;
 
@@ -369,6 +370,7 @@ const seeded = (key) => { const r = mulberry32(hashStr(key) ^ CONFIG.seed); r();
 const norm = (s = '') => s.replace(/(省|市|自治区|特别行政区|地区|盟)$/g, '').replace(/(壮族|回族|维吾尔)/g, '');
 const shortName = (s = '') => norm(norm(s)) || s;
 const fmt = (v) => Math.round(v).toLocaleString('zh-CN');
+const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isJD = (f) => String(f.properties?.adcode ?? '').includes('JD') || !f.properties?.name;
 
 function valueOf(f) {
@@ -847,13 +849,13 @@ function updatePanels(level) {
   $('legendTitle').textContent = `${CONFIG.metric.name}（${CONFIG.metric.unit}）`;
   $('hubName').textContent = '枢纽：' + level.hub.name;
   $('flowList').innerHTML = [...flylines].sort((a, b) => b.value - a.value).slice(0, 7)
-    .map(f => `<li><span class="dot" style="color:${f.color}"></span>${level.hub.name} → ${f.name}<span class="fv">${fmt(f.value)}</span></li>`).join('');
+    .map(f => `<li><span class="dot" style="color:${f.color}"></span>${esc(level.hub.name)} → ${esc(f.name)}<span class="fv">${fmt(f.value)}</span></li>`).join('');
   const top = sorted.slice(0, 10), max = top[0]?.value || 1;
-  $('rankList').innerHTML = top.map((r, i) => `<li data-i="${regions.indexOf(r)}"><span class="rk">${String(i + 1).padStart(2, '0')}</span><span class="nm">${r.short}</span>
+  $('rankList').innerHTML = top.map((r, i) => `<li data-i="${regions.indexOf(r)}"><span class="rk">${String(i + 1).padStart(2, '0')}</span><span class="nm">${esc(r.short)}</span>
     <span class="bar"><i style="width:${(r.value / max * 100).toFixed(1)}%;background:linear-gradient(90deg,${THEME.ramp[1]},#${r.color.getHexString(THREE.SRGBColorSpace)})"></i></span><span class="val">${fmt(r.value)}</span></li>`).join('');
   const ticks = THEME.ramp.map((_, i) => fmt(s.vmin + (s.vmax - s.vmin) * i / (THEME.ramp.length - 1)));
   $('legendTicks').innerHTML = ticks.map(t => `<span>${t}</span>`).join('');
-  $('crumbs').innerHTML = levelStack.map((l, i) => i === levelStack.length - 1 ? `<b>${l.name}</b>` : l.name).join(' / ');
+  $('crumbs').innerHTML = levelStack.map((l, i) => i === levelStack.length - 1 ? `<b>${esc(l.name)}</b>` : esc(l.name)).join(' / ');
   $('backBtn').style.display = levelStack.length > 1 ? 'inline-block' : 'none';
 }
 
@@ -881,7 +883,7 @@ function buildThemeChips() {
 }
 
 function applyTheme(key, { rebuild = true } = {}) {
-  themeKey = key; THEME = THEMES[key]; localStorage.setItem('3dmap-theme', key);
+  themeKey = key; THEME = THEMES[key]; try { localStorage.setItem('3dmap-theme', key); } catch (_) {}
   applyCSSTheme(); buildThemeChips();
   ambient.color.set(THEME.lights.ambient[0]); ambient.intensity = THEME.lights.ambient[1] * 0.9;
   dirLight.color.set(THEME.lights.directional[0]); dirLight.intensity = THEME.lights.directional[1] * 1.2;
@@ -924,7 +926,7 @@ function pick() {
 }
 function tooltipHTML(r) {
   const s = currentLevel.stats;
-  return `<div class="tt-name">${r.name}</div>
+  return `<div class="tt-name">${esc(r.name)}</div>
     <div class="tt-row"><span>${CONFIG.metric.name}</span><b>${fmt(r.value)} ${CONFIG.metric.unit}</b></div>
     <div class="tt-row"><span>排名</span><b>第 ${r.rank} / ${s.count}</b></div>
     <div class="tt-row"><span>占比</span><b>${(r.value / s.total * 100).toFixed(1)}%</b></div>

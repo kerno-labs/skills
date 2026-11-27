@@ -287,7 +287,7 @@ async function loadStyle(url) {
 let style;
 try { style = await loadStyle(CONFIG.style); }
 catch (e) { showError('底图样式加载失败（' + e.message + '）：' + CONFIG.style); throw e; }
-const map = window.__map = new maplibregl.Map({
+const map = new maplibregl.Map({
   container: 'map', style,
   center: city0.center, zoom: city0.zoom, pitch: city0.pitch, bearing: city0.bearing,
   maxPitch: 78, pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
@@ -477,24 +477,32 @@ let statT; map.on('moveend', () => { clearTimeout(statT); statT = setTimeout(upd
 
 /* ================================ ANIMATE ================================ */
 // Cinematic tour: flyTo each landmark, then slow orbit. Any user drag/wheel stops it.
-let touring = false, tourIdx = -1, tourTimer = null;
-const sleep = ms => new Promise(r => { tourTimer = setTimeout(r, ms); });
+let touring = false, tourIdx = -1, tourGen = 0, tourTimer = null, tourWake = null;
+const sleep = ms => new Promise(r => { tourWake = r; tourTimer = setTimeout(() => { tourTimer = null; tourWake = null; r(); }, ms); });
 const waitVisible = () => new Promise(r => { if (!document.hidden) return r(); const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }; document.addEventListener('visibilitychange', f); });
 function setTourBtn(on) { $('tourBtn').textContent = on ? '⏸ 暂停巡航' : '▶ 自动巡航'; $('tourBtn').classList.toggle('on', on); }
 async function startTour() {
-  if (touring) return; touring = true; setTourBtn(true);
-  while (touring) {
-    await waitVisible(); if (!touring) break;
+  if (touring) return; touring = true; const gen = ++tourGen; setTourBtn(true);
+  while (touring && gen === tourGen) {
+    await waitVisible(); if (!touring || gen !== tourGen) break;
     tourIdx = (tourIdx + 1) % LANDMARKS.length;
     flyToLandmark(tourIdx, false);
-    await new Promise(r => map.once('moveend', r)); if (!touring) break;
+    await new Promise(r => { const done = () => r(); map.once('moveend', done); });
+    if (!touring || gen !== tourGen) break;
     markers[tourIdx].togglePopup();
     map.easeTo({ bearing: map.getBearing() + 50, duration: CONFIG.tourOrbitMs, easing: x => x, essential: true });
     await sleep(CONFIG.tourOrbitMs + 200);
+    if (gen !== tourGen) break;
     if (markers[tourIdx].getPopup().isOpen()) markers[tourIdx].togglePopup();
   }
 }
-function stopTour() { if (!touring) return; touring = false; clearTimeout(tourTimer); map.stop(); setTourBtn(false); }
+function stopTour() {
+  if (!touring) return;
+  touring = false; tourGen++;
+  if (tourTimer) { clearTimeout(tourTimer); tourTimer = null; }
+  if (tourWake) { const w = tourWake; tourWake = null; w(); }
+  map.stop(); setTourBtn(false);
+}
 $('tourBtn').onclick = () => touring ? stopTour() : startTour();
 ['mousedown', 'wheel', 'touchstart'].forEach(ev => map.getCanvasContainer().addEventListener(ev, stopTour, { passive: true }));
 

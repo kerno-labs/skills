@@ -88,7 +88,7 @@ scan.rotation.x = -Math.PI / 2; scan.position.y = landDepth + 0.15; scene.add(sc
 
 Variants
 - **Linear sweep** (top→bottom): replace `d` with `vPos.y` (or `vPos.x`) and `r` with `mod(uTime*40., span) - span/2.`.
-- **Radar sector**: `float a = atan(vPos.y, vPos.x); float s = fract((a/6.2832) - uTime*.15); alpha = pow(s, 6.) * step(d, R);`.
+- **Radar sector**: `float a = atan(vPos.y, vPos.x); float s = fract((a/6.2832) - uTime*.15); alpha = pow(max(s, 1e-4), 6.) * step(1e-4, s) * step(d, R);`.
 - **Clip to land** instead of a big plane: use a `ShapeGeometry(allLandShapes)` (same shapes as the extrusion) as the mesh — the sweep then only lights the land.
 - **On extruded walls** (vertical scan): pass `position.z` (or world y) as a varying and use `float d = (h - fract(uTime*.3))*12.; exp(-d*d)` (avoid `pow(neg, 2.)` — undefined/NaN in GLSL/Metal).
 
@@ -191,7 +191,7 @@ const waterMat = new THREE.ShaderMaterial({
     void main(){
       vec2 p = vPos*.08;
       float w = n(p + uTime*.3) + .5*n(p*2.1 - uTime*.4) + .25*n(p*4.3 + uTime*.6);
-      float caustic = pow(abs(w), 3.) * .6;
+      float aw = abs(w); float caustic = aw * aw * aw * .6;
       vec3 c = mix(uDeep, uShallow, .35 + .25*w) + caustic;
       float fade = 1. - smoothstep(120., 380., length(vPos));
       gl_FragColor = vec4(c, .9*fade);
@@ -315,7 +315,8 @@ const earthMat = new THREE.ShaderMaterial({
       float k = smoothstep(-.12, .22, l);                                  // soft twilight band
       vec3 dayC = texture2D(uDay, vUv).rgb * (.25 + .95*max(l, 0.));
       vec3 nightC = texture2D(uNight, vUv).rgb * vec3(1.25, 1.05, .8) * 1.6;  // warm city lights
-      vec3 c = mix(nightC, dayC, k) + vec3(.35,.6,1.) * pow(1. - max(dot(vN, vV), 0.), 3.) * (.25 + .75*k);
+      float fr = 1. - max(dot(vN, vV), 0.);
+      vec3 c = mix(nightC, dayC, k) + vec3(.35,.6,1.) * (fr * fr * fr) * (.25 + .75*k);
       gl_FragColor = vec4(c, 1.);
       #include <colorspace_fragment>
     }` });
@@ -330,7 +331,7 @@ const atmo = new THREE.Mesh(new THREE.SphereGeometry(100 * 1.16, 96, 64), new TH
   vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.);
     vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
   fragmentShader: `uniform vec3 uColor; varying vec3 vN; varying vec3 vV;
-    void main(){ float a = pow(smoothstep(0., .52, -dot(vN, vV)), 2.2);   // 0 at shell edge → 1 at the globe limb
+    void main(){ float s = smoothstep(0., .52, -dot(vN, vV)); float a = pow(max(s, 1e-4), 2.2) * step(1e-4, s);   // 0 at shell edge → 1 at the globe limb
       gl_FragColor = vec4(uColor, a);
       #include <colorspace_fragment>
     }`,

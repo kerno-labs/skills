@@ -235,9 +235,11 @@ const viewer = new Cesium.Viewer('cesium', {
   shouldAnimate: true, requestRenderMode: false,
 });
 const scene = viewer.scene, globe = scene.globe;
-// pixel ratio cap 2
+// pixel ratio cap 2 (kept in sync when dragged across displays)
 viewer.useBrowserRecommendedResolution = false;
-viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2) / (window.devicePixelRatio || 1);
+const syncResolution = () => { const dpr = window.devicePixelRatio || 1; viewer.resolutionScale = Math.min(dpr, 2) / dpr; };
+syncResolution();
+window.addEventListener('resize', syncResolution);
 scene.verticalExaggeration = CONFIG.exaggeration;
 globe.enableLighting = true;
 globe.dynamicAtmosphereLighting = true;

@@ -695,7 +695,7 @@ function buildLighthouse(ctx) {
   const beamMat = new THREE.ShaderMaterial({
     uniforms: { uColor: { value: new THREE.Color('#fff0b0') }, uOpacity: { value: night ? 0.55 : 0.22 } },
     vertexShader: `varying float vD; void main(){ vD = length(position) / 22.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vD; void main(){ gl_FragColor = vec4(uColor, pow(1.0 - clamp(vD,0.0,1.0), 1.6) * uOpacity); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying float vD; void main(){ float f = 1.0 - clamp(vD, 0.0, 1.0); gl_FragColor = vec4(uColor, pow(max(f, 1e-4), 1.6) * step(1e-4, f) * uOpacity); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
   beamMat.userData.outlineParameters = { visible: false };
@@ -900,7 +900,7 @@ function updateLabels() {
 function loop(now = performance.now()) {
   if (document.hidden) { raf = null; return; }
   raf = requestAnimationFrame(loop);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; elapsed += dt;
   if (tween) {
     tween.t += dt; const k = Math.min(1, tween.t / tween.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
     controls.target.lerpVectors(tween.from, tween.to, e);

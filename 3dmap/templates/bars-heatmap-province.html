@@ -310,6 +310,7 @@ const CITIES = [
 
 const adcodeOf = f => f.properties && f.properties.adcode;
 const isValidRegion = f => f.geometry && !String(adcodeOf(f)).includes('JD');
+const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Region values. Replace with a join on your data: values[adcode] ?? values[norm(name)] */
 function makeRegionValues(features) {
@@ -592,7 +593,7 @@ function buildBars(project) {
     let label = null;
     if (rank < CONFIG.labelTopN) {
       const el = document.createElement('div'); el.className = 'bar-label';
-      el.innerHTML = `${fmt(it.value)}<small>${shortName(it.name)}</small>`;
+      el.innerHTML = `${fmt(it.value)}<small>${esc(shortName(it.name))}</small>`;
       label = new CSS2DObject(el); label.position.set(x, y, D + 2); labels.add(label);
     }
     state.bars.push({ bar, label, ring });
@@ -706,7 +707,7 @@ function updatePanels(sorted) {
   $('kAvg').textContent = fmt(state.total / Math.max(1, state.items.length));
   $('kCount').textContent = state.items.length;
   $('rank').innerHTML = sorted.slice(0, 10).map(it =>
-    `<li data-ad="${adcodeOf(it.feature)}"><i>${it.rank}</i><span title="${it.name}">${shortName(it.name)}</span><div class="bar"><div style="width:0"></div></div><em>${fmt(it.value)}</em></li>`).join('');
+    `<li data-ad="${esc(adcodeOf(it.feature))}"><i>${it.rank}</i><span title="${esc(it.name)}">${esc(shortName(it.name))}</span><div class="bar"><div style="width:0"></div></div><em>${fmt(it.value)}</em></li>`).join('');
   requestAnimationFrame(() => [...$('rank').querySelectorAll('.bar div')].forEach((d, i) => d.style.width = (sorted[i].value / state.max * 100) + '%'));
   $('backBtn').hidden = state.isRoot;
   const sel = $('regionSel');
@@ -832,11 +833,11 @@ function pick() {
   if (!obj || !lastEvt) { tooltip.classList.remove('show'); return; }
   const { item, point } = obj.userData;
   if (item) {
-    tooltip.innerHTML = `<h4>${item.name}</h4><div class="row">${CONFIG.metricName}<b>${fmt(item.value)} ${CONFIG.unit}</b></div>
+    tooltip.innerHTML = `<h4>${esc(item.name)}</h4><div class="row">${esc(CONFIG.metricName)}<b>${fmt(item.value)} ${esc(CONFIG.unit)}</b></div>
       <div class="row">排名<b>${item.rank} / ${state.items.length}</b></div><div class="row">占比<b>${(item.value / state.total * 100).toFixed(1)}%</b></div>
       ${state.isRoot && item.feature.properties.childrenNum ? '<div class="row" style="color:var(--hl)">单击下钻查看城市 →</div>' : ''}`;
   } else if (point) {
-    tooltip.innerHTML = `<h4>${point.name}</h4><div class="row">城市${CONFIG.metricName}<b>${fmt(point.value)} ${CONFIG.unit}</b></div><div class="row">经纬度<b>${point.lng.toFixed(2)}, ${point.lat.toFixed(2)}</b></div>`;
+    tooltip.innerHTML = `<h4>${esc(point.name)}</h4><div class="row">城市${esc(CONFIG.metricName)}<b>${fmt(point.value)} ${esc(CONFIG.unit)}</b></div><div class="row">经纬度<b>${point.lng.toFixed(2)}, ${point.lat.toFixed(2)}</b></div>`;
   }
   tooltip.style.left = lastEvt.clientX + 'px'; tooltip.style.top = lastEvt.clientY + 'px';
   tooltip.classList.add('show');

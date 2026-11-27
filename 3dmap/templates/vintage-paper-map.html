@@ -798,7 +798,14 @@ const $ = (id) => document.getElementById(id);
 for (const [k, t] of Object.entries(THEMES)) {
   const b = document.createElement('button'); b.className = 'tbtn'; b.dataset.k = k;
   b.innerHTML = `<i style="background:conic-gradient(${t.paper.base} 0 50%, ${t.paper.ink} 50% 75%, ${t.paper.route} 75%)"></i>${t.label}`;
-  b.onclick = async () => { if (k === themeKey) return; $('loadingText').textContent = '正在重绘…'; await new Promise(r => setTimeout(r, 20)); applyTheme(k); };
+  b.onclick = async () => {
+    if (k === themeKey) return;
+    const l = $('loading'); $('loadingText').textContent = '正在重绘…';
+    l.style.display = 'flex'; l.style.opacity = '0.88';
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 16)));
+    applyTheme(k);
+    l.style.opacity = '0'; setTimeout(() => { l.style.display = 'none'; }, 350);
+  };
   $('themes').appendChild(b);
 }
 function renderLegend() {
@@ -841,7 +848,7 @@ addEventListener('resize', () => {
 /* =============================================================================
  * ANIMATE — route drawing, caravan, marker pop, mist, dust, parallax
  * ===========================================================================*/
-const timer = new THREE.Timer(); let elapsed = 0, raf = 0, started = false;
+const timer = new THREE.Timer(), headOff = new THREE.Vector3(); let elapsed = 0, raf = 0, started = false;
 const easeBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 function frame(ts) {
   raf = requestAnimationFrame(frame); timer.update(ts); const dt = Math.min(timer.getDelta(), 0.1); elapsed += dt;
@@ -850,7 +857,7 @@ function frame(ts) {
     const eased = prog < 1 ? prog * prog * (3 - 2 * prog) * 0.15 + prog * 0.85 : 1;
     dashes.count = Math.floor(eased * nDash);
     const hu = prog < 1 ? eased : ((tr - CONFIG.ROUTE_SECONDS) / CONFIG.CARAVAN_SECONDS) % 1;
-    head.position.copy(curve.getPointAt(Math.min(hu, 0.9999))).add(new THREE.Vector3(0, 1.6 + Math.abs(Math.sin(elapsed * 6)) * 0.35, 0));
+    head.position.copy(curve.getPointAt(Math.min(hu, 0.9999))).add(headOff.set(0, 1.6 + Math.abs(Math.sin(elapsed * 6)) * 0.35, 0));
     let current = 0;
     markers.forEach((m, i) => { const ud = m.userData;
       if (eased >= cityU[i] - 0.002) { ud.shown = Math.min(1, ud.shown + dt * 2.2); current = i; }

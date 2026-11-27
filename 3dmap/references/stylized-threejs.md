@@ -359,7 +359,7 @@ const cap  = new THREE.ConeGeometry(.62 * .38 + .015, 1.4 * .38 + .01, 5).transl
 // Cloud: 3–5 icosahedrons (detail 0) scaled (1.3, .8, 1), white, castShadow → moving cloud shadows
 // Lighthouse: stacked tapered cylinders alternating red/white + emissive lamp + rotating additive cone beam
 const beam = new THREE.ConeGeometry(2.4, 22, 20, 1, true).translate(0, -11, 0).rotateZ(Math.PI / 2);   // tip at origin, opens to +X
-// beam shader: alpha = pow(1 - length(position)/22, 1.6) * opacity; AdditiveBlending, depthWrite:false, DoubleSide
+// beam shader: float f = clamp(1.0 - length(position)/22.0, 0.0, 1.0); alpha = pow(max(f, 1e-4), 1.6) * step(1e-4, f) * opacity; AdditiveBlending, depthWrite:false, DoubleSide
 ```
 Placement: sample random (x,z), reject by biome / slope (`normalYAt`) / exclusion circles around POIs, set y = `heightAt(x,z) - 0.1` (sink slightly so bases never float), random Y rotation and 0.7–1.3 scale, per-instance color jitter (`setColorAt`).
 

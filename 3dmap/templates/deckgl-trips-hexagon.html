@@ -274,12 +274,15 @@ const show = { trips: true, hex: true, arcs: true, hubs: true };
 let hexRadius = 260, currentTime = CONFIG.startTime;
 // luma.gl v9 parameter names (WebGPU-style): draw over extruded hexagons
 const ALWAYS_ON_TOP = { depthCompare: 'always', depthWriteEnabled: false };
-function buildLayers() {
+let cachedColors = null, staticLayers = null;
+
+function rebuildStaticLayers() {
   const t = THEME, dark = t.basemap === 'dark';
   const typeColors = [rgb(t.accent[0]), rgb(t.accent[1]), rgb(t.accent[2])];
   const hexColors = [...t.ramp, t.highlight].map(c => rgb(c));
-  return [
-    new deck.HexagonLayer({
+  cachedColors = { typeColors, typeKey: typeColors.join(), hlFill: rgb(t.highlight, 240), hubLine: rgb(t.accent[0], 200) };
+  staticLayers = {
+    hex: new deck.HexagonLayer({
       id: 'hex', data: points, visible: show.hex, getPosition: d => d, radius: hexRadius, coverage: 0.86,
       extruded: true, elevationScale: 4, elevationRange: [0, 1200], upperPercentile: 99.5,
       colorRange: hexColors, opacity: dark ? 0.5 : 0.7, pickable: true, autoHighlight: true, highlightColor: rgb(t.highlight, 220),
@@ -287,31 +290,40 @@ function buildLayers() {
       transitions: { elevationScale: 1200 },
       updateTriggers: { colorRange: hexColors.join() },
     }),
-    new deck.TripsLayer({
-      id: 'trips', data: trips, visible: show.trips, getPath: d => d.path, getTimestamps: d => d.timestamps,
-      getColor: d => typeColors[d.type], updateTriggers: { getColor: typeColors.join() },
-      widthMinPixels: 3, capRounded: true, jointRounded: true, trailLength: CONFIG.trailLength, fadeTrail: true,
-      currentTime, opacity: 0.95, pickable: true, parameters: ALWAYS_ON_TOP,
-    }),
-    new deck.ArcLayer({
+    arcs: new deck.ArcLayer({
       id: 'arcs', data: flows, visible: show.arcs, getSourcePosition: d => d.from.coord, getTargetPosition: d => d.to.coord,
       getSourceColor: rgb(t.accent[1], 230), getTargetColor: rgb(t.accent[0], 230), getWidth: d => 1 + 5 * d.value / maxFlow,
       getHeight: 0.6, greatCircle: false, pickable: true, autoHighlight: true, highlightColor: rgb(t.highlight, 255),
       updateTriggers: { getSourceColor: t.accent[1], getTargetColor: t.accent[0] },
     }),
-    new deck.ScatterplotLayer({
-      id: 'hubs', data: HUBS, visible: show.hubs, getPosition: d => d.coord, radiusUnits: 'pixels',
-      getRadius: 6 + 3 * Math.sin(currentTime / 18), getFillColor: rgb(t.highlight, 240), stroked: true,
-      getLineColor: rgb(t.accent[0], 200), lineWidthMinPixels: 2, pickable: true, parameters: ALWAYS_ON_TOP,
-      updateTriggers: { getRadius: currentTime, getFillColor: t.highlight, getLineColor: t.accent[0] },
-    }),
-    new deck.TextLayer({
+    labels: new deck.TextLayer({
       id: 'hub-labels', data: HUBS, visible: show.hubs, getPosition: d => d.coord, getText: d => d.name,
       characterSet: 'auto', fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif', fontWeight: 600,
       getSize: 14, getPixelOffset: [0, -18], getColor: rgb(t.font.color, 255),
       outlineWidth: 3, outlineColor: rgb(t.background, 230), fontSettings: { sdf: true }, billboard: true, parameters: ALWAYS_ON_TOP,
       updateTriggers: { getColor: t.font.color, outlineColor: t.background },
     }),
+  };
+}
+function buildLayers() {
+  if (!staticLayers) rebuildStaticLayers();
+  const t = THEME, c = cachedColors;
+  return [
+    staticLayers.hex,
+    new deck.TripsLayer({
+      id: 'trips', data: trips, visible: show.trips, getPath: d => d.path, getTimestamps: d => d.timestamps,
+      getColor: d => c.typeColors[d.type], updateTriggers: { getColor: c.typeKey },
+      widthMinPixels: 3, capRounded: true, jointRounded: true, trailLength: CONFIG.trailLength, fadeTrail: true,
+      currentTime, opacity: 0.95, pickable: true, parameters: ALWAYS_ON_TOP,
+    }),
+    staticLayers.arcs,
+    new deck.ScatterplotLayer({
+      id: 'hubs', data: HUBS, visible: show.hubs, getPosition: d => d.coord, radiusUnits: 'pixels',
+      getRadius: 6 + 3 * Math.sin(currentTime / 18), getFillColor: c.hlFill, stroked: true,
+      getLineColor: c.hubLine, lineWidthMinPixels: 2, pickable: true, parameters: ALWAYS_ON_TOP,
+      updateTriggers: { getRadius: currentTime, getFillColor: t.highlight, getLineColor: t.accent[0] },
+    }),
+    staticLayers.labels,
   ];
 }
 
@@ -328,6 +340,7 @@ function applyTheme(key) {
     if (prev.basemap !== t.basemap) map.setStyle(CARTO[t.basemap]);   // style.load → tintBasemap(); overlay re-attaches
     else tintBasemap();
   }
+  rebuildStaticLayers();
   overlay.setProps({ layers: buildLayers() });
 }
 
@@ -352,8 +365,8 @@ function getTooltip({ object, layer }) {
   } else return null;
   return { html: `<div class="tip">${html}</div>`, style };
 }
-document.querySelectorAll('#layers input[type=checkbox]').forEach(cb => cb.onchange = () => { show[cb.dataset.k] = cb.checked; overlay.setProps({ layers: buildLayers() }); });
-$('radius').oninput = e => { hexRadius = +e.target.value; overlay.setProps({ layers: buildLayers() }); };
+document.querySelectorAll('#layers input[type=checkbox]').forEach(cb => cb.onchange = () => { show[cb.dataset.k] = cb.checked; rebuildStaticLayers(); overlay.setProps({ layers: buildLayers() }); });
+$('radius').oninput = e => { hexRadius = +e.target.value; rebuildStaticLayers(); overlay.setProps({ layers: buildLayers() }); };
 $('slider').max = CONFIG.loopLength;
 $('slider').oninput = e => { currentTime = +e.target.value; updateClock(); overlay.setProps({ layers: buildLayers() }); };
 $('play').onclick = () => { CONFIG.playing = !CONFIG.playing; $('play').textContent = CONFIG.playing ? '⏸' : '▶'; };
@@ -374,9 +387,10 @@ function updateClock() {
 let last = performance.now(), frame = 0;
 function tick(now) {
   requestAnimationFrame(tick);
-  const dt = Math.min(now - last, 100); last = now;
+  const dt = Math.max(0, Math.min(now - last, 100)); last = now;
   if (document.hidden || !CONFIG.playing) return;                         // paused when tab hidden
-  currentTime = (currentTime + dt * 0.06 * +$('speed').value) % CONFIG.loopLength;
+  const L = CONFIG.loopLength;
+  currentTime = (((currentTime + dt * 0.06 * +$('speed').value) % L) + L) % L;
   overlay.setProps({ layers: buildLayers() });
   if (++frame % 6 === 0) { $('slider').value = currentTime; updateClock(); }
 }
