@@ -1,52 +1,95 @@
-# kerno-labs-skills
+<div align="center">
 
-Reusable AI agent skills built by Kerno Labs.
+# kerno-labs/skills
 
-## Skills
+**Production-ready AI agent skills built by Kerno Labs.**
 
-### [`3dmap`](./3dmap/SKILL.md) — Rich 3D Map Builder
+English | [简体中文](./README.zh-CN.md)
 
-A full-spectrum 3D map skill covering **data-visualization dashboards**, **smart-city digital twins**, **atmospheric wind/flow fields**, **real-geography 3D cities & GIS terrain analysis**, and **stylized/game maps**, with **16 visual themes**, **7 reusable Metal-safe effect snippets**, **12 zero-API-key single-file HTML templates**, **8 technical reference guides**, and a **dependency-free GeoJSON CLI**.
+[Skills](#available-skills) · [Installation](#installation) · [Local Preview](#local-preview) · [Repository Structure](#repository-structure)
 
-#### Quick preview
+</div>
 
-Start a local server (required because browsers block `fetch()` over `file://`):
+---
+
+## Available Skills
+
+| Skill | Summary | Assets | Docs |
+|---|---|---|---|
+| [**`3dmap`**](./3dmap/README.md) | Full-spectrum 3D map builder covering dashboards, city & transit digital twins, real-world GIS, scientific survey maps, and stylized craft dioramas. | 16 single-file HTML templates · Interactive gallery · 16 themes · 7 Metal-safe snippets · 8 guides · GeoJSON CLI | [README](./3dmap/README.md) · [中文文档](./3dmap/README.zh-CN.md) · [SKILL.md](./3dmap/SKILL.md) |
+
+### [`3dmap`](./3dmap/README.md) — Full-Spectrum 3D Map Builder
+
+<a href="./3dmap/templates/china-dashboard-extrude-flylines.html">
+  <img src="./3dmap/gallery/china-dashboard-extrude-flylines.png" alt="3dmap showcase — China 3D extruded provinces dashboard with glowing light wall, OD fly lines, and drill-down transitions" width="100%" />
+</a>
+
+> *Preview of [`china-dashboard-extrude-flylines.html`](./3dmap/templates/china-dashboard-extrude-flylines.html) — real DataV China provinces with 3D metric extrusion, glowing perimeter light wall, animated OD fly lines, drill-down explode/assemble transitions, and built-in PNG/WebM export.*
+
+`3dmap` ships **16 zero-API-key, single-file HTML templates** across **Three.js**, **MapLibre GL**, **deck.gl**, and **CesiumJS**—covering data dashboards, smart-city CBD digital twins, 3D underground transit networks, airborne 280k LiDAR point clouds, ocean bathymetry & maritime shipping, wind flow fields, real-world GIS viewshed analysis, and tactile papercut/clay/crystal craft dioramas.
+
+> [!TIP]
+> Browse all 16 template previews, theme presets, reusable Metal-safe effect snippets, and GeoJSON CLI examples in [**`3dmap/README.md`**](./3dmap/README.md).
+
+## Installation
+
+### Install via Skills CLI
+
+List available skills in this repository, or install a specific skill on demand with `--skill`:
+
+```bash
+# List available skills without installing
+npx skills add kerno-labs/skills --list
+
+# Install only the 3dmap skill
+npx skills add kerno-labs/skills --skill 3dmap
+```
+
+> [!NOTE]
+> Running `npx skills add kerno-labs/skills` in an interactive terminal lets you pick which skills to install; in non-interactive or CI environments, pass `--skill <name>` so only the skills you need are installed.
+
+### Clone Manually
+
+Clone this repository and copy or symlink the desired skill folder (e.g. `3dmap/`) into your agent's skills directory (`.agents/skills/`, `.claude/skills/`, or your IDE's global skills folder):
+
+```bash
+git clone https://github.com/kerno-labs/skills.git
+```
+
+Once installed, prompt your AI coding agent naturally—for example:
+
+- *"Build a 3D China provinces dashboard with fly lines, light wall, and drill-down."*
+- *"Create an airborne LiDAR 3D point cloud survey map with elevation slicing and classification modes."*
+- *"Generate a 3D ocean bathymetry and maritime shipping map with animated container vessels."*
+
+## Local Preview
+
+Every `3dmap` template is a self-contained HTML file that runs with **zero API keys**. Start a local static server to launch the built-in interactive gallery:
 
 ```bash
 python3 -m http.server 8080 -d 3dmap
-# Open http://localhost:8080/templates/<template>.html
 ```
 
-#### Templates & Gallery
+Then open [http://localhost:8080/](http://localhost:8080/) to filter, search, and launch all 16 templates.
 
-| Template | Family / Stack | Highlights | Preview |
-|---|---|---|---|
-| [china-dashboard-extrude-flylines.html](./3dmap/templates/china-dashboard-extrude-flylines.html) | Data-viz · Three.js | DataV GeoJSON 3D extrusion, glowing borders, OD fly lines, **light wall (光墙)**, **drill-down explode/assemble & theme dissolve transitions**, PNG/WebM export | ![China Dashboard](./3dmap/gallery/china-dashboard-extrude-flylines.png) |
-| [threejs-city-twin.html](./3dmap/templates/threejs-city-twin.html) | City Twin · Three.js | Procedural 330+ building CBD, **building growth**, **vertical/radial scan**, **procedural night windows**, **road light flow**, **electronic fence light wall**, **radar sweep**, **dynamic weather**, PNG/WebM export | ![Three.js City Twin](./3dmap/gallery/threejs-city-twin.png) |
-| [bars-heatmap-province.html](./3dmap/templates/bars-heatmap-province.html) | Data-viz · Three.js | **2016–2026 dynamic timeline playback**, 3D bar columns, canvas heatmap, ripple scatter, mode switcher (柱状/热力/散点/组合), drill-down, PNG/WebM export | ![Bars & Heatmap](./3dmap/gallery/bars-heatmap-province.png) |
-| [wind-flow-map.html](./3dmap/templates/wind-flow-map.html) | Wind / Flow · Three.js | **Global 3D earth + China coastal dual-view wind field**, 3,600+ speed-colored flow trails, animated typhoons/cyclones, live hover wind speed/direction probe, PNG/WebM export | ![Wind Flow Map](./3dmap/gallery/wind-flow-map.png) |
-| [world-globe-flylines.html](./3dmap/templates/world-globe-flylines.html) | Globe · Three.js | Dotted/textured 3D earth, **rotating clouds**, **day/night terminator + UTC slider**, **satellite orbits + scan cones**, **radial 3D city bars**, great-circle fly lines, PNG/WebM export | ![World Globe](./3dmap/gallery/world-globe-flylines.png) |
-| [maplibre-3d-city.html](./3dmap/templates/maplibre-3d-city.html) | Real Geo · MapLibre GL | OpenFreeMap 3D buildings by height, terrarium DEM terrain, landmark tour (Shanghai/Shenzhen), live restyling | ![MapLibre 3D City](./3dmap/gallery/maplibre-3d-city.png) |
-| [deckgl-trips-hexagon.html](./3dmap/templates/deckgl-trips-hexagon.html) | Real Geo · MapLibre + deck.gl | Animated `TripsLayer`, 3D `HexagonLayer` aggregation, `ArcLayer` OD flows, time scrubber | ![deck.gl Trips & Hex](./3dmap/gallery/deckgl-trips-hexagon.png) |
-| [cesium-terrain.html](./3dmap/templates/cesium-terrain.html) | Globe & GIS · CesiumJS (no token) | Real Everest terrarium elevation, Esri imagery, animated flight path, **sun shadows**, **elevation contours / hypsometric ramp**, **3D viewshed / line-of-sight analysis** | ![Cesium Terrain](./3dmap/gallery/cesium-terrain.png) |
-| [lowpoly-isometric-island.html](./3dmap/templates/lowpoly-isometric-island.html) | Stylized · Three.js | Orthographic isometric procedural island, low-poly water/trees/lighthouse/clouds, **dynamic weather (clear/rain/snow/storm + lightning)**, interactive pins, toon/sunset themes | ![Low-poly Island](./3dmap/gallery/lowpoly-isometric-island.png) |
-| [hex-game-map.html](./3dmap/templates/hex-game-map.html) | Stylized · Three.js | Axial hex strategy board, instanced biomes & settlements, A* pathfinding, fog-of-war, territory borders | ![Hex Game Map](./3dmap/gallery/hex-game-map.png) |
-| [voxel-map.html](./3dmap/templates/voxel-map.html) | Stylized · Three.js | Instanced 96×96 voxel world, day-night cycle, village & trees, plus real China DataV voxelization mode | ![Voxel Map](./3dmap/gallery/voxel-map.png) |
-| [vintage-paper-map.html](./3dmap/templates/vintage-paper-map.html) | Stylized · Three.js | Embossed parchment Silk Road map, torn edges, illustrated city markers, compass rose, ink-wash (水墨) & blueprint themes | ![Vintage Paper Map](./3dmap/gallery/vintage-paper-map.png) |
+> [!NOTE]
+> Serving over `http://` is required because browsers block `fetch()` requests for GeoJSON and Terrarium DEM tiles when opened directly via `file://`.
 
-#### Built-in Themes (`3dmap/themes/themes.json`)
-
-16 preset design-token sets: `tech-blue`, `cyberpunk`, `minimal-light`, `dark-elegant`, `hologram`, `low-poly`, `toon`, `vintage-paper`, `ink-wash`, `satellite`, `hex-game`, `voxel`, `aurora`, `blueprint`, `forest-nature`, `sunset-warm`.
-
-#### Structure
+## Repository Structure
 
 ```text
-3dmap/
-├── SKILL.md                  # Decision router, CDN versions, Metal safety bar
-├── themes/themes.json        # 16 theme token presets
-├── snippets/                 # 7 reusable Metal-safe effect modules (lightwall, city-effects, timeline, weather, windfield, transitions, recorder)
-├── templates/                # 12 runnable single-file HTML templates (no API keys)
-├── references/               # 8 modular engineering guides (Three.js, MapLibre/deck.gl, Cesium, React/Vue)
-├── scripts/geojson_tools.py  # Stdlib CLI: fetch, simplify, bbox, list, csv2geojson, join
-└── gallery/                  # Real-Metal-GPU-verified preview screenshots
+kerno-labs-skills/
+├── README.md                 # Repository overview (English)
+├── README.zh-CN.md           # Repository overview (Simplified Chinese)
+└── 3dmap/                    # 3D Map Builder skill
+    ├── README.md             # Dedicated skill documentation (English)
+    ├── README.zh-CN.md       # Dedicated skill documentation (Simplified Chinese)
+    ├── SKILL.md              # Agent routing spec, CDN pins, quality bar
+    ├── index.html            # Local 16-template interactive gallery launcher
+    ├── templates/            # 16 standalone single-file HTML templates
+    ├── gallery/              # 16 Apple Metal GPU-verified preview screenshots
+    ├── themes/               # 16 curated visual theme presets (themes.json)
+    ├── snippets/             # 7 reusable Metal-safe Three.js effect modules
+    ├── references/           # 8 modular technical reference guides
+    └── scripts/              # Dependency-free Python GeoJSON CLI
 ```
